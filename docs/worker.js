@@ -37,7 +37,7 @@ const jobs = {
   async read(m) {
     const img = { data: new Uint8ClampedArray(m.buf), width: m.width, height: m.height };
     const r = await reader.read(img, m.side || 960);
-    return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, ms: r.ms };
+    return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms };
   },
   async voice(m) { const t = performance.now(); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t }; },
   async speak(m) {

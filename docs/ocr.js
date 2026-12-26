@@ -4,6 +4,25 @@
   'use strict';
   const isCJK = c => /[\u3400-\u9fff]/.test(c);
 
+  // --- pinyin: many Chinese picture books print it above the characters. It is never read aloud. ---
+  const TONES = /[āáǎàōóǒòēéěèīíǐìūúǔùǖǘǚǜ]/g;
+  const plain = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase();
+  const SYL = '(?:(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw])?(?:iang|iong|uang|ueng|ang|eng|ing|ong|iao|ian|uai|uan|ai|ei|ao|ou|an|en|in|un|ia|ie|iu|ua|uo|ui|ue|ve|er|a|o|e|i|u|v)|ng|n|m|r)';
+  const PINYIN = new RegExp(`^${SYL}+$`);
+  // How much of a line's Latin text could be pinyin syllables, 0..1
+  function pinyinShare(t) { const w = plain(t).match(/[a-z]+/g) || [], n = w.join('').length; return n ? w.filter(x => PINYIN.test(x)).join('').length / n : 0; }
+  const toned = t => (t.match(TONES) || []).length;
+  // Does line a sit directly above the Chinese line b, as pinyin does?
+  function above(a, b) {
+    const dx = a.cx - b.cx, dy = a.cy - b.cy, u = dx * b.ux + dy * b.uy, v = -dx * b.uy + dy * b.ux;
+    return v < 0 && -v < (a.h + b.h) * .5 + b.h * .5 && Math.abs(u) < (a.w + b.w) / 2 && a.h < b.h * .85;
+  }
+  function isPinyin(l, chinese) {
+    if (isCJK(l.text) || !/[a-zɑ-ɿà-ǿ]/i.test(l.text)) return false;
+    const n = toned(l.text), letters = (plain(l.text).match(/[a-z]/g) || []).length, over = chinese.some(c => above(l, c));
+    return over ? n > 0 || pinyinShare(l.text) > .8 : n >= 2 && n / letters > .1 && pinyinShare(l.text) > .5;
+  }
+
   // --- image helpers. img = {data:RGBA, width, height} ---
   function sample(img, x, y, out, o) {
     const { data, width: w, height: h } = img;
@@ -69,7 +88,7 @@
       if (ux < 0) { ux = -ux; uy = -uy; }
       if (Math.min(bw, bh) < 4) continue;
       const g = bw * bh * 1.6 / (2 * (bw + bh)); // grow: the model marks a shrunken area
-      out.push({ cx, cy, w: bw + 2 * g, h: bh + 2 * g, ux, uy, score: sum / cnt });
+      out.push({ cx, cy, w: bw + 2 * g + bh * .15, h: bh + 2 * g, ux, uy, score: sum / cnt });
     }
     return out;
   }
@@ -90,7 +109,7 @@
     const chars = []; let last = 0;
     for (let t = 0; t < T; t++) {
       let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
-      if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi] : ' ', p: m, t }); last = mi;
+      if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi].replace(/[Ａ-Ｚａ-ｚ０-９]/, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : ' ', p: m, t }); last = mi;
     }
     return chars;
   }
@@ -104,16 +123,20 @@
         const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
         const bs = boxes(pm, d), t2 = performance.now(), lines = [];
+        // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
+        bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0; const chinese = [];
         for (const b of bs) {
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
+          if (pinyin >= 2 && chinese.some(c => above(b, c) && b.h < c.h * .7)) { skipped++; continue; }
           const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]];
           const [, T, C] = out.dims, ch = decode(out.data, T, C, dict); if (!ch.length) continue;
           const conf = ch.reduce((s, c) => s + c.p, 0) / ch.length;
           // position of each character along the line, 0..1
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
-          lines.push({ ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }); onLine && onLine(lines.length, bs.length);
+          const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) pinyin++;
+          lines.push(line); onLine && onLine(lines.length, bs.length);
         }
-        return { lines, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
+        return { lines, skipped, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
       }
     };
   }
@@ -121,9 +144,19 @@
   // --- lines -> sentences ---
   const END = /[.!?。！？…]/, CLOSE = /["'”’」』）)]/;
   function sentences(lines, W, H) {
-    let L = lines.filter(l => l.conf > 0.6 && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
+    let L = lines.filter(l => l.conf > (l.text.length < 3 ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
+    const chinese = L.filter(l => isCJK(l.text)), before = L.length; L = L.filter(l => !isPinyin(l, chinese));
+    // this page prints pinyin: also drop badly read bits of it
+    if (L.length < before) L = L.filter(l => isCJK(l.text) || !(chinese.some(c => above(l, c) && l.h < c.h * .7) || (toned(l.text) && pinyinShare(l.text) > .8)));
+    // pinyin caught in the same line as the characters, or in brackets after them
+    for (const l of L) if (isCJK(l.text) && toned(l.text)) {
+      const keep = l.chars.map(() => true), re = /[（(]?[a-zɑ-ɿà-ǿ]+(?:\s+[a-zɑ-ɿà-ǿ]+)*[)）]?/gi; const t = l.chars.map(c => c.c[0]).join('');
+      for (let m; (m = re.exec(t));) if (toned(m[0])) keep.fill(false, m.index, m.index + m[0].length);
+      l.chars = l.chars.filter((c, i) => keep[i]); l.text = l.chars.map(c => c.c).join('');
+    }
+    L = L.filter(l => l.chars.length);
     // page numbers: digits alone on the highest or lowest line
-if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5))); }
+    if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5))); }
     if (!L.length) return [];
     // straighten with the common tilt, then sort into rows
     const ang = L.map(l => Math.atan2(l.uy, l.ux)).sort((a, b) => a - b)[L.length >> 1], ca = Math.cos(-ang), sa = Math.sin(-ang);
@@ -175,7 +208,7 @@ if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L
   }
   function tidy(t, zh) {
     t = t.replace(/\s+/g, ' ').trim();
-    if (zh) return t.replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
+    if (zh) return t.replace(/免子/g, '兔子').replace(/([，。])\1+/g, '$1').replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
     return t.replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
   }
 
@@ -191,5 +224,28 @@ if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L
     }
     return best;
   }
-  root.OCR = { create, sentences, hit };
+  // How alike are two texts, 0..1 (shared letter pairs, so one misread letter matters little)
+  function alike(a, b) {
+    const pairs = t => { t = t.toLowerCase().replace(/[^a-z0-9\u3400-\u9fff]/g, ''); const m = new Map(); for (let i = 0; i < Math.max(1, t.length - 1); i++) { const k = t.slice(i, i + 2); m.set(k, (m.get(k) || 0) + 1); } return m; };
+    const A = pairs(a), B = pairs(b); let n = 0, all = 0; for (const [k, v] of A) { n += Math.min(v, B.get(k) || 0); all += v; } for (const v of B.values()) all += v; return 2 * n / all;
+  }
+  // A second reading of what may be the same page. Returns null for another page; otherwise the new places with, for each
+  // sentence, the better of the two texts. Known sentences stay the same objects, so their finished speech is kept.
+  function merge(old, now) {
+    const free = new Set(old); let same = 0, all = 0;
+    const out = now.map(s => {
+      let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
+      all += s.text.length; if (!best) return s; same += s.text.length; free.delete(best);
+      const grew = s.text.length / best.text.length, better = grew > 1.15 || (grew > .87 && s.conf > best.conf + (grew < 1 ? .04 : .01));
+      if (!better || s.text === best.text) { best.segs = s.segs; best.conf = Math.max(best.conf, grew > .87 ? s.conf : 0); return best; } return s;
+    });
+    return same >= all * .4 ? out : null;
+  }
+  // Long sentences are spoken in pieces, so the voice can start before the whole sentence is ready.
+  function pieces(text, lang) {
+    const size = t => lang === 'zh' ? (t.match(/[\u3400-\u9fff]/g) || []).length : (t.match(/[A-Za-z']+/g) || []).length, min = lang === 'zh' ? 5 : 4;
+    const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
+    if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
+  }
+  root.OCR = { alike, merge, pieces, isPinyin, create, sentences, hit };
 })(typeof self !== 'undefined' ? self : globalThis);

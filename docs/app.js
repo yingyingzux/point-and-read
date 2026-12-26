@@ -39,16 +39,16 @@ function audio() {
   if (unlocked || unlocking || playing) return; unlocking = true; out.src = wavUrl(bell, 24000); // she hears it, so everyone knows the sound works
   out.play().then(() => { unlocked = true; $('sound').hidden = true; }).catch(e => { log.device.unlock = e.name; }).then(() => { unlocking = false; });
 }
-function stopVoice() { if (playing) { playing = null; out.pause(); } }
+function stopVoice() { turn++; if (playing) { playing = null; out.pause(); } }
 function play(pcm, rate, onend) {
-  stopVoice(); const me = playing = {}; out.src = wavUrl(pcm, rate); out.volume = 1;
+  if (playing) out.pause(); const me = playing = {}; out.src = wavUrl(pcm, rate); out.volume = 1;
   out.onended = () => { if (playing === me) { playing = null; onend && onend(); } };
   return out.play().then(() => { log.soundStarts = (log.soundStarts || 0) + 1; $('sound').hidden = true; return true; })
     .catch(e => { if (e.name === 'AbortError') return false; if (playing === me) playing = null; log.device.blocked = e.name; $('sound').hidden = false; report(); return false; });
 }
 const bell = (() => { const r = 24000, p = new Float32Array(r * .7); for (const [f, d] of [[660, 0], [880, .13]]) for (let i = d * r | 0; i < p.length; i++) { const t = i / r - d; p[i] += .09 * Math.min(1, t / .02) * Math.exp(-t * 7) * Math.sin(2 * Math.PI * f * t); } return p; })();
 const ding = () => { if (!playing) play(bell, 24000); };
-$('sound').onclick = () => { unlocked = unlocking = false; playing = null; if (active && active.audio) play(active.audio.pcm, active.audio.rate); else play(bell, 24000); };
+$('sound').onclick = () => { unlocked = unlocking = false; playing = null; if (active) speak(active, performance.now(), 'tap'); else play(bell, 24000); };
 
 // ---- picture source and page state ----
 const view = $('view'), vx = view.getContext('2d'), video = $('video');
@@ -90,48 +90,68 @@ async function readPage(since, quiet, handThere) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
   if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); }
   try {
-    const [W, H] = size(); full.width = W; full.height = H; grab(fx, W, H); const buf = fx.getImageData(0, 0, W, H).data.buffer, newRef = look(); let moved = null;
-    if (!quiet) { ref = newRef; M = STILL; lost = false; } else moved = () => TRACK.align(newRef, look(), STILL).H;
-    const r = await readerW.call('read', { buf, width: W, height: H }, [buf]); const ready = performance.now() - since;
+    const [W, H] = size(); full.width = W; full.height = H; grab(fx, W, H); const buf = fx.getImageData(0, 0, W, H).data.buffer, newRef = look();
+    if (!quiet) { ref = newRef; M = STILL; lost = false; }
+    const r = await readerW.call('read', { buf, width: W, height: H }, [buf]), ready = performance.now() - since;
     if (my !== gen) return;
-    for (const s of r.sentences) s.audio = sounds.get(voiceFor(s.lang) + '|' + s.text);
-    const old = active; page = { sentences: r.sentences, handThere, at: performance.now() }; if (quiet) { ref = newRef; M = moved(); lost = false; active = old && r.sentences.find(s => s.text === old.text) || null; }
-    if (r.sentences.length && !quiet) ding(); rest = null; if (lastHit) lastHit = r.sentences.find(s => s.text === lastHit.text) || lastHit;
-    log.reads.push({ readySec: +(ready / 1000).toFixed(2), findSec: +(r.ms.find / 1000).toFixed(2), readSec: +(r.ms.read / 1000).toFixed(2), size: W + 'x' + H, lines: r.lines, text: r.sentences.map(s => s.text) });
-    say(r.sentences.length ? `Ready in ${(ready / 1000).toFixed(1)} s. Point under a sentence, or tap one.` : 'No text found. Try more light, or move the book closer.');
+    const old = page; let found = r.sentences, fresh = !quiet;
+    if (quiet) {
+      if (!found.length && old && old.sentences.length && (old.empty = (old.empty || 0) + 1) < 4) { old.at = performance.now(); return; } // a blurred look: keep what we know
+      const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null; if (m) found = m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
+      ref = newRef; M = TRACK.align(newRef, look(), STILL).H; lost = false; badAt = 0;
+      if (m && active && !found.includes(active)) active = found.find(s => OCR.alike(s.text, active.text) > .55) || null;
+      if (m && lastHit && !found.includes(lastHit)) lastHit = found.find(s => OCR.alike(s.text, lastHit.text) > .55) || lastHit;
+    }
+    found.forEach((s, i) => { s.id = i; });
+    page = { sentences: found, handThere, at: performance.now(), looks: fresh ? 1 : old.looks + 1, unsure: found.some(s => s.conf < .93) };
+    if (found.length && fresh) ding();
+    if (fresh) log.reads.push({ readySec: +(ready / 1000).toFixed(2), findSec: +(r.ms.find / 1000).toFixed(2), readSec: +(r.ms.read / 1000).toFixed(2), size: W + 'x' + H, lines: r.lines, pinyin: r.pinyin, text: found.map(s => s.text) });
+    else { log.lookedAgain = (log.lookedAgain || 0) + 1; if (log.reads.length) log.reads[log.reads.length - 1].text = found.map(s => s.text); }
+    if (fresh || (!playing && found.length)) say(found.length ? `Ready in ${(ready / 1000).toFixed(1)} s. Point under a sentence, or tap one.` : 'No text found. Try more light, or move the book closer.');
     list(); report(); prepare(page);
   } catch (e) { say(fail('reading', e)); } finally { busy = false; }
 }
-// Prepare the voice for every sentence before she points.
-let want = null;
-async function prepare(p) {
-  if (p.preparing) return; p.preparing = true; p.t0 = performance.now();
-  for (; ;) {
-    const s = page === p && ((want && !want.audio && !want.bad && p.sentences.includes(want) && want) || p.sentences.find(s => !s.audio && !s.bad)); if (!s) break;
-    try { s.audio = await synth(s.text, s.lang); if (s.go) s.go(); } catch (e) { s.bad = true; fail('voice', e); }
-    list();
-  }
-  if (page === p && p.sentences.length) { const r = log.reads[log.reads.length - 1]; r.allVoicesSec = +((performance.now() - p.t0) / 1000).toFixed(1); report(); }
-}
+// Prepare the voice before the finger arrives: first the beginning of every sentence, then the rest.
+let want = null, preparing = false;
 const voiceFor = l => $(l === 'zh' ? 'vzh' : 'ven').value;
 const loaded = {};
+const soundOf = (s, i) => sounds.get(voiceFor(s.lang) + '|' + s.parts[i]);
+function nextPart() {
+  if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang);
+  const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && page.sentences.includes(want) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
+  for (const s of page.sentences) if (!s.bad && !soundOf(s, 0)) return [s, 0];
+  for (const s of page.sentences) { const i = s.bad ? -1 : first(s); if (i >= 0) return [s, i]; } return null;
+}
+async function prepare(p) {
+  if (preparing) return; preparing = true; const t0 = performance.now(); let made = 0;
+  for (let n; (n = nextPart());) {
+    const [s, i] = n; try { await synth(s.parts[i], s.lang); made++; } catch (e) { s.bad = true; fail('voice', e); }
+    if (s.go) s.go(); list();
+  }
+  preparing = false; if (made && log.reads.length) { log.reads[log.reads.length - 1].allVoicesSec = +((performance.now() - t0) / 1000).toFixed(1); report(); }
+}
 async function synth(text, lang) {
   const name = voiceFor(lang); if (!loaded[name]) loaded[name] = voiceW.call('voice', { name }); await loaded[name];
-  let t = text; if (lang === 'en') { if (!/[a-z]/.test(t)) t = t.toLowerCase(); if (!/[.!?]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
-  const a = await voiceW.call('speak', { name, text: t, lang }); a.name = name; sounds.set(name + '|' + text, a); if (sounds.size > 60) sounds.delete(sounds.keys().next().value); return a;
+  let t = text; if (lang === 'en') { if (!/[a-z]/.test(t)) t = t.toLowerCase(); if (!/[.!?,;:]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
+  const a = await voiceW.call('speak', { name, text: t, lang }); sounds.set(name + '|' + text, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
 }
 // restAt = when the finger stopped moving (or the tap)
+let turn = 0;
 async function speak(s, restAt, how, onend) {
-  active = s; want = s; list(); const asked = performance.now(), prepared = !!s.audio;
-  if (!s.audio) { if (s.bad) return; stopVoice(); say('Preparing the voice…'); await new Promise(ok => { s.go = ok; prepare(page); }); }
-  if (active !== s) return;
-  if (page) say('Reading aloud: ' + s.text);
-  if (!await play(s.audio.pcm, s.audio.rate, onend)) return;
-  const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report();
+  stopVoice(); const my = ++turn; active = s; want = s; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0), parts = s.parts;
+  if (!prepared) say('Preparing the voice…');
+  for (let i = 0; i < parts.length; i++) {
+    while (!soundOf(s, i)) { if (s.bad || my !== turn) return; const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
+    if (my !== turn) return; if (!i) say('Reading aloud: ' + s.text);
+    const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); if (!await play(a.pcm, a.rate, ended)) return;
+    if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
+    await end; if (my !== turn) return;
+  }
+  onend && onend();
 }
 function list() {
   const ol = $('found'); ol.textContent = ''; if (!page) return;
-  for (const s of page.sentences) { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = s.text; b.lang = s.lang; if (s === active) b.className = 'on'; b.onclick = () => speak(s, performance.now(), 'tap'); li.append(b); if (!s.audio && !s.bad) { const i = document.createElement('small'); i.textContent = ZH ? '正在准备声音' : 'preparing voice'; li.append(i); } ol.append(li); }
+  for (const s of page.sentences) { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = s.text; b.lang = s.lang; if (s === active) b.className = 'on'; b.onclick = () => speak(s, performance.now(), 'tap'); li.append(b); if (s.parts && !soundOf(s, 0) && !s.bad) { const i = document.createElement('small'); i.textContent = ZH ? '正在准备声音' : 'preparing voice'; li.append(i); } ol.append(li); }
 }
 view.onclick = e => { if (!page) return; const r = view.getBoundingClientRect(), [W, H] = size(), [x, y] = TRACK.map(TRACK.inv(M), (e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H, W, H), s = OCR.hit(page.sentences, x, y, Math.max(W, H) * .05); if (s) { active = null; speak(s, performance.now(), 'tap'); } };
 
@@ -142,6 +162,12 @@ async function startHand() {
   const mk = delegate => mp.HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: base + 'models/hand_bin-0.bin', delegate }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: .4, minHandPresenceConfidence: .4, minTrackingConfidence: .4 });
   try { hand = await mk('GPU'); log.speed.fingerOn = 'GPU'; } catch (e) { hand = await mk('CPU'); log.speed.fingerOn = 'CPU'; }
   log.speed.fingerLoadSec = +((performance.now() - t) / 1000).toFixed(1);
+}
+// How crisp is the middle of the picture? Used to read at a moment when a shaking hand is nearly still.
+const crop = document.createElement('canvas'), cx = crop.getContext('2d', { willReadFrequently: true }); crop.width = crop.height = 256; let crisp = [];
+function crispness(W, H) {
+  cx.drawImage(src, (W - 512) / 2, (H - 512) / 2, 512, 512, 0, 0, 256, 256); const d = cx.getImageData(0, 0, 256, 256).data; let n = 0;
+  for (let y = 2; y < 254; y += 2) for (let x = 2; x < 254; x += 2) { const i = (y * 256 + x) * 4 + 1, a = d[i] - d[i + 8], b = d[i] - d[i + 2048]; n += a * a + b * b; } return n;
 }
 let rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, prevLook = null, badAt = 0; const times = [];
 // One loop looks at the live picture about ten times a second: where is the finger, has the book moved, is it a new page?
@@ -158,10 +184,11 @@ function look1() {
   }
   const now = performance.now(), noHand = now - handAt > 700;
   // 2. how much did the picture move since the last look?
-  if (src === video) { const mv = prevLook ? TRACK.shift(TRACK.align(prevLook, cur, STILL).H) : 1; calm = mv < .012 ? calm + 1 : 0; prevLook = cur; }
+  if (src === video) { const mv = prevLook ? TRACK.shift(TRACK.align(prevLook, cur, STILL).H) : 1; calm = mv < .012 ? calm + 1 : 0; prevLook = cur; const c = crispness(W, H); crisp.push([now, c]); crisp = crisp.filter(x => now - x[0] < 1500); }
+  const clear = src !== video || (crisp.length > 3 && crisp[crisp.length - 1][1] >= .8 * Math.max(...crisp.map(x => x[1])));
   // 3. no page yet: read as soon as it is fairly steady, and after 1.2 s in any case
   if (!page && !busy && src === video && readerOk) {
-    if (!seekAt) seekAt = now; if ((calm >= 2 && (noHand || now - handSince > 900)) || now - seekAt > (noHand ? 1200 : 1800)) { const t = seekAt; seekAt = 0; readPage(t, false, !noHand); } return;
+    if (!seekAt) seekAt = now; if ((clear && (calm >= 1 || now - seekAt > 450) && (noHand || now - handSince > 900)) || now - seekAt > (noHand ? 1200 : 1800)) { const t = seekAt; seekAt = 0; readPage(t, false, !noHand); } return;
   }
   if (!ref) return;
   // 4. follow the page
@@ -169,17 +196,18 @@ function look1() {
   if (good && noHand && page && page.sentences.length) { const b = page.sentences.flatMap(s => s.segs).slice(0, 14); if (TRACK.same(ref, cur, a.H, b, W, H) < .7) good = false; }
   if (good) { M = a.H; badAt = 0; lost = false; } else { if (!badAt) badAt = now; if (now - badAt > 250) lost = true; }
   if (!page || src !== video) { if (page && p) point(p, W, H, now); else if (page) away(now); return; }
-  if (badAt && !busy && now - badAt > (noHand ? 600 : 2500)) { stopVoice(); active = null; page = null; ref = null; lastHit = null; rest = null; badAt = 0; seekAt = 0; list(); say('New page…'); return; }
+  // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
+  if (badAt && !busy && now - badAt > (noHand ? 350 : 900) && now - page.at > 700 && (clear || now - badAt > 1500)) { readPage(now, true, !noHand); return; }
   // 5. read again quietly when a hand was covering the page, or new parts came into view
-  if (!busy && good && noHand && calm >= 2 && now - page.at > 1500 && (page.handThere || a.seen < .72 || (!page.sentences.length && now - page.at > 2500))) { readPage(now, true, false); return; }
+  if (!busy && good && noHand && clear && !playing && now - page.at > (page.unsure && page.looks < 2 ? 300 : 1200) && (page.handThere || a.seen < .72 || !page.sentences.length || (page.unsure && page.looks < 3))) { readPage(now, true, false); return; }
   if (p && !lost) point(p, W, H, now); else if (!p) away(now);
 }
-function away(now) { rest = null; if (!awayAt) awayAt = now; if (now - awayAt > 400) lastHit = null; }
+function away(now) { if (!awayAt) awayAt = now; if (now - awayAt > 400) { lastHit = null; rest = null; } }
+// The finger rests on a sentence, not on an exact spot, so a trembling finger or phone still counts.
 function point(p, W, H, now) {
-  const [x, y] = TRACK.map(TRACK.inv(M), tip.x, tip.y, W, H); // finger position on the page itself, so a shaking phone does not matter
-  if (!rest || Math.hypot(x - rest.x, y - rest.y) > Math.max(W, H) * .018) rest = { x, y, at: now };
-  const s = OCR.hit(page.sentences, x, y, Math.max(W, H) * .05);
-  if (!s) { if (!awayAt) awayAt = now; if (now - awayAt > 400) lastHit = null; return; } awayAt = 0;
+  const [x, y] = TRACK.map(TRACK.inv(M), tip.x, tip.y, W, H), s = OCR.hit(page.sentences, x, y, Math.max(W, H) * .05); // the finger's place on the page itself
+  if (!s) return away(now); awayAt = 0; const far = rest && Math.hypot(x - rest.x, y - rest.y) > Math.max(W, H) * .06;
+  if (!rest || rest.s !== s || far) { rest = { x, y, s, at: now }; return; }
   if (now - rest.at >= 420 && s !== lastHit) { lastHit = s; log.fingerReads = (log.fingerReads || 0) + 1; speak(s, rest.at, 'finger'); }
 }
 
@@ -213,7 +241,7 @@ $('whole').onclick = () => {
 };
 $('again').onclick = () => { audio(); if (src && !busy) { lastHit = null; readPage(performance.now()); } };
 $('flip').onclick = () => { flip = !flip; prevLook = null; ref = null; M = STILL; seekAt = 0; if (src) $('again').onclick(); };
-for (const id of ['ven', 'vzh']) $(id).onchange = () => { stopVoice(); if (page) { for (const s of page.sentences) { s.audio = null; s.bad = false; } page.preparing = false; list(); prepare(page); } };
+for (const id of ['ven', 'vzh']) $(id).onchange = () => { stopVoice(); if (page) { for (const s of page.sentences) s.bad = false; list(); prepare(page); } };
 
 // ---- voice samples ----
 const player = new Audio();
@@ -245,7 +273,7 @@ if ($('speed')) $('speed').onclick = async () => {
 if (window.OFFLINE_FILES) (async () => {
   const box = $('offline'); box.hidden = false; const set = (en, zh) => { box.textContent = ZH ? zh : en; };
   set('Open the camera or a sample page once, with internet, to save everything.', '请先联网打开一次相机或样页，东西会存到这台设备里。');
-  const small = await caches.open('point-and-read-v3'), big = await caches.open('point-and-read-models-1');
+  const small = await caches.open('point-and-read-v4'), big = await caches.open('point-and-read-models-1');
   const full = async () => { const have = new Set([...await small.keys(), ...await big.keys()].map(r => new URL(r.url).pathname)); return window.OFFLINE_FILES.every(f => have.has(new URL(f, base).pathname)); };
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   while (!await full()) await sleep(1500); log.device.offline = true; set('Saved. This works without internet now.', '已保存好。现在没有网也能用。');
