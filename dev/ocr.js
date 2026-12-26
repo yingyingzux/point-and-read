@@ -122,8 +122,8 @@
   const END = /[.!?。！？…]/, CLOSE = /["'”’」』）)]/;
   function sentences(lines, W, H) {
     let L = lines.filter(l => l.conf > 0.6 && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
-    // page numbers: digits alone near the top or bottom edge of the text
-    L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > H * .72 || l.cy < H * .2)));
+    // page numbers: digits alone on the highest or lowest line
+if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5))); }
     if (!L.length) return [];
     // straighten with the common tilt, then sort into rows
     const ang = L.map(l => Math.atan2(l.uy, l.ux)).sort((a, b) => a - b)[L.length >> 1], ca = Math.cos(-ang), sa = Math.sin(-ang);
@@ -180,13 +180,14 @@
   }
 
   // Which sentence is a point under (or on)? x,y in image pixels.
-  function hit(sents, x, y) {
+  function hit(sents, x, y, near = 0) {
     let best = null, bd = 1e9;
     for (const s of sents) for (const g of s.segs) {
       const dx = x - g.cx, dy = y - g.cy, u = dx * g.ux + dy * g.uy, v = -dx * g.uy + dy * g.ux;
       const l = (g.x0 - .5) * g.w, r = (g.x1 - .5) * g.w, out = Math.max(0, l - u, u - r);
-      if (out > g.h * .6 || v < -g.h * .55 || v > g.h * 1.5) continue;
-      const D = Math.abs(v - g.h * .35) + out * 1.5; if (D < bd) { bd = D; best = s; }
+      const reach = near ? g.h * .5 + near : g.h * 1.5; // small letters: the fingertip often rests a little lower
+      if (out > Math.max(g.h * .6, near * .6) || v < -g.h * .55 || v > reach) continue;
+      const D = Math.max(0, Math.abs(v) - g.h * .5) + Math.abs(v - g.h * .35) * .3 + out * 1.5; if (D < bd) { bd = D; best = s; }
     }
     return best;
   }

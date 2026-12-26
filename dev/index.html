@@ -24,7 +24,7 @@ button:disabled{opacity:.5}
 .main{background:var(--teal);color:#fff;font-weight:700;font-size:21px;min-height:64px;padding:10px 28px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
 #stage{margin-top:16px}
-#view{display:block;width:100%;height:auto;aspect-ratio:4/3;background:var(--teal);border-radius:18px;touch-action:manipulation}
+#view{display:block;max-width:100%;max-height:68vh;margin:0 auto;background:var(--teal);border-radius:18px;touch-action:manipulation}
 #status{font-weight:700;font-size:20px;margin:14px 0;min-height:30px;font-variant-numeric:tabular-nums}
 #found{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 #found button{width:100%;text-align:left;border-color:transparent}
@@ -51,7 +51,7 @@ video{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
     <canvas id="view" width="1100" height="825" aria-label="Camera picture with sentences marked"></canvas>
     <button id="sound" class="loud" hidden data-zh="点这里打开声音">Tap here to turn on the sound</button>
     <div id="status" role="status">Getting ready…</div>
-    <div class="row"><button class="main" id="whole" data-zh="读整页">Read the whole page</button><button id="again" data-zh="重新认这一页">Read this page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button></div>
+    <div class="row"><button id="again" data-zh="重新认这一页">Read this page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button><button id="whole" data-zh="读整页">Read the whole page</button></div>
     <ol id="found"></ol>
     <h3>Voice used here</h3>
     <div class="row"><label>English <select id="ven"><option value="duo">Voice 3</option><option value="amy">Voice 2</option></select></label><label>中文 <select id="vzh"><option value="duo">Voice 3</option><option value="baker">Voice 2</option></select></label></div>
@@ -92,6 +92,7 @@ video{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
   <textarea id="results" readonly aria-label="Test results"></textarea>
 </section>
 <script src="ocr.js"></script>
+<script src="track.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Point and Read</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">
-<script>window.OFFLINE_FILES=["./", "ocr.js", "app.js", "worker.js", "tts.js", "models/det_ort-0.bin", "models/hand_bin-0.bin", "models/duo_onnx-0.bin", "models/manifest.json", "models/voc16_onnx-1.bin", "models/duo_txt-0.bin", "models/duo_onnx-1.bin", "models/dict_txt-0.bin", "models/voc16_onnx-0.bin", "models/rec_onnx-0.bin", "lib/pinyin-pro.js", "lib/phonemizer.js", "lib/ort.wasm.min.js", "lib/ort-wasm-simd-threaded.wasm", "lib/mp/vision_bundle.mjs", "lib/mp/vision_wasm_internal.wasm", "lib/mp/vision_wasm_internal.js", "samples/page-en.jpg", "samples/zh2.mp3", "samples/zh0.mp3", "samples/en3.mp3", "samples/en2.mp3", "samples/en1.mp3", "samples/zh3.mp3", "samples/zh1.mp3", "samples/page-zh.jpg", "samples/en0.mp3", "icon.png", "app.webmanifest"];if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>
+<script>window.OFFLINE_FILES=["./", "ocr.js", "app.js", "worker.js", "tts.js", "track.js", "models/det_ort-0.bin", "models/hand_bin-0.bin", "models/duo_onnx-0.bin", "models/manifest.json", "models/voc16_onnx-1.bin", "models/duo_txt-0.bin", "models/duo_onnx-1.bin", "models/dict_txt-0.bin", "models/voc16_onnx-0.bin", "models/rec_onnx-0.bin", "lib/pinyin-pro.js", "lib/phonemizer.js", "lib/ort.wasm.min.js", "lib/ort-wasm-simd-threaded.wasm", "lib/mp/vision_bundle.mjs", "lib/mp/vision_wasm_internal.wasm", "lib/mp/vision_wasm_internal.js", "samples/page-en.jpg", "samples/zh2.mp3", "samples/zh0.mp3", "samples/en3.mp3", "samples/en2.mp3", "samples/en1.mp3", "samples/zh3.mp3", "samples/zh1.mp3", "samples/page-zh.jpg", "samples/en0.mp3", "icon.png", "app.webmanifest"];if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>
 <meta name="claude:search" content="A test page for a reading helper on an iPad. A parent opens the back camera over a picture book, points at a sentence and hears it read aloud in English or Chinese. It also plays voice samples to compare and measures how fast the iPad reads text and makes speech.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="data:,">
@@ -26,7 +26,7 @@ button:disabled{opacity:.5}
 .main{background:var(--teal);color:#fff;font-weight:700;font-size:21px;min-height:64px;padding:10px 28px}
 .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
 #stage{margin-top:16px}
-#view{display:block;width:100%;height:auto;aspect-ratio:4/3;background:var(--teal);border-radius:18px;touch-action:manipulation}
+#view{display:block;max-width:100%;max-height:68vh;margin:0 auto;background:var(--teal);border-radius:18px;touch-action:manipulation}
 #status{font-weight:700;font-size:20px;margin:14px 0;min-height:30px;font-variant-numeric:tabular-nums}
 #found{list-style:none;margin:0;padding:0;display:grid;gap:8px}
 #found button{width:100%;text-align:left;border-color:transparent}
@@ -53,7 +53,7 @@ video{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
     <canvas id="view" width="1100" height="825" aria-label="Camera picture with sentences marked"></canvas>
     <button id="sound" class="loud" hidden data-zh="点这里打开声音">Tap here to turn on the sound</button>
     <div id="status" role="status">Getting ready…</div>
-    <div class="row"><button class="main" id="whole" data-zh="读整页">Read the whole page</button><button id="again" data-zh="重新认这一页">Read this page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button></div>
+    <div class="row"><button id="again" data-zh="重新认这一页">Read this page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button><button id="whole" data-zh="读整页">Read the whole page</button></div>
     <ol id="found"></ol>
     <div class="row" hidden><label>English <select id="ven"><option value="duo">Voice 3</option></select></label><label>中文 <select id="vzh"><option value="duo">Voice 3</option></select></label></div>
   </div>
@@ -87,6 +87,7 @@ video{position:absolute;width:2px;height:2px;opacity:.01;pointer-events:none}
   <textarea id="results" readonly aria-label="Test results"></textarea>
 </section>
 <script src="ocr.js"></script>
+<script src="track.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
