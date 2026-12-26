@@ -179,7 +179,15 @@
     for (const b of blocks) {
       const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => Math.abs(r[0].ry - l.ry) < Math.max(r[0].h, l.h) * .5); r ? r.push(l) : rows.push([l]); }
       let cur = null; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
-      for (const l of rows.map(r => r.sort((p, q) => p.rx - q.rx)).flat()) {
+      // two boxes of one line may overlap a little: give each letter there to one box only
+      for (const r of rows) {
+        r.sort((p, q) => p.rx - q.rx);
+        for (let i = 1; i < r.length; i++) {
+          const p = r[i - 1], q = r[i], end = p.rx + p.w / 2, start = q.rx - q.w / 2; if (end <= start) continue; const cut = (end + start) / 2;
+          p.chars = p.chars.filter(c => p.rx + (c.x - .5) * p.w <= cut); q.chars = q.chars.filter(c => q.rx + (c.x - .5) * q.w > cut);
+        }
+      }
+      for (const l of rows.flat().filter(l => l.chars.length)) {
         const cs = l.chars; let from = 0;
         const add = (a, z) => {
           if (z <= a) return; let s = cs.slice(a, z).map(c => c.c).join('').trim(); if (!s) return;
@@ -236,7 +244,7 @@
     const out = now.map(s => {
       let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
       all += s.text.length; if (!best) return s; same += s.text.length; free.delete(best);
-      const grew = s.text.length / best.text.length, better = grew > 1.15 || (grew > .87 && s.conf > best.conf + (grew < 1 ? .04 : .01));
+      const grew = s.text.length / best.text.length, better = grew > 1.15 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .04 : .01));
       if (!better || s.text === best.text) { best.segs = s.segs; best.conf = Math.max(best.conf, grew > .87 ? s.conf : 0); return best; } return s;
     });
     return same >= all * .4 ? out : null;

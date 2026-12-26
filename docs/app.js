@@ -21,12 +21,13 @@ const loadBar = {};
 function progress(m) {
   loadBar[m.progress] = [m.done, m.size]; let d = 0, s = 0; for (const [a, b] of Object.values(loadBar)) { d += a; s += b; }
   say(`Getting ready: ${(d / 1e6).toFixed(0)} MB loaded`);
+  manifestP.then(f => { const all = ['det.ort', 'rec.onnx', 'dict.txt', 'duo.onnx', 'duo.txt', 'voc16.onnx'].reduce((n, k) => n + f[k].size, 0); $('ring').setAttribute('stroke-dasharray', Math.max(4, Math.min(100, d / all * 100)) + ' 100'); });
 }
 
 // ---- sound ----
 // Speech goes through one ordinary <audio> element, unlocked by the first tap. On iPhone and iPad this
 // keeps working while the camera is on and when the silent switch is on, which Web Audio may not.
-const out = new Audio(); out.setAttribute('playsinline', ''); let unlocked = false, unlocking = false, playing = null, urls = [];
+const player = new Audio(), out = new Audio(); out.setAttribute('playsinline', ''); let unlocked = false, unlocking = false, playing = null, urls = [];
 function wavUrl(pcm, rate) {
   const b = new DataView(new ArrayBuffer(44 + pcm.length * 2)), str = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
   str(0, 'RIFF'); b.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, pcm.length * 2, true);
@@ -65,6 +66,25 @@ const TR = [[/^Getting ready: (.*) MB loaded/, '正在准备：已下载 $1 MB']
 const say = t => { if (ZH) for (const [a, b] of TR) if (a.test(t)) { t = t.replace(a, b); break; } $('status').textContent = t; };
 if (ZH) { document.documentElement.lang = 'zh-CN'; for (const e of document.querySelectorAll('[data-zh]')) e.textContent = e.dataset.zh; }
 
+// ---- what the child sees: one big icon and a word or two ----
+const MOODS = { wait: ['wait', '等一等', 'Wait'], book: ['book', '放好书', 'Show the book'], look: ['book', '看一看', 'Looking'], near: ['near', '近一点', 'Closer'], point: ['point', '指一指', 'Point'], talk: ['talk', '听一听', 'Listen'] };
+function mood(m) {
+  const e = $('mood'); if (e.dataset.is === m) return; e.dataset.is = m; const [icon, zh, en] = MOODS[m];
+  e.querySelector('use').setAttribute('href', '#i-' + icon); e.querySelector('.zh').textContent = zh; e.querySelector('.zh + span').textContent = en;
+}
+const restMood = () => mood(!readerOk ? 'wait' : lost || !page ? 'book' : page.sentences.length ? 'point' : 'near');
+function show(play) { $('home').hidden = play; $('play').hidden = !play; $('parents').hidden = true; $('nocam').hidden = true; }
+// Grown-ups' page: press and hold the gear for a second, so a small hand does not open it by accident.
+{
+  const g = $('gear'); let timer = 0;
+  const open = () => { g.classList.remove('held'); $('hint').hidden = true; stopVoice(); restMood(); $('parents').hidden = false; $('parents').scrollTop = 0; $('back').focus({ preventScroll: true }); };
+  const end = () => { clearTimeout(timer); g.classList.remove('held'); };
+  g.onpointerdown = e => { e.preventDefault(); g.classList.add('held'); $('hint').hidden = false; clearTimeout(timer); timer = setTimeout(open, 900); setTimeout(() => { $('hint').hidden = true; }, 2200); };
+  g.onpointerup = g.onpointercancel = g.onpointerleave = end; g.oncontextmenu = e => e.preventDefault();
+  g.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+  $('back').onclick = () => { $('parents').hidden = true; player.pause(); };
+}
+
 function segPoly(g) {
   const a = (g.x0 - .5) * g.w - g.h * .1, b = (g.x1 - .5) * g.w + g.h * .1, t = g.h * .52, P = (u, v) => [g.cx + u * g.ux - v * g.uy, g.cy + u * g.uy + v * g.ux];
   return [P(a, -t), P(b, -t), P(b, t), P(a, t)];
@@ -88,7 +108,7 @@ function look() { // small grey copy of the live picture, for following the book
 const sounds = new Map(); // speech already made, by voice and text
 async function readPage(since, quiet, handThere) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
-  if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); }
+  if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); }
   try {
     const [W, H] = size(); full.width = W; full.height = H; grab(fx, W, H); const buf = fx.getImageData(0, 0, W, H).data.buffer, newRef = look();
     if (!quiet) { ref = newRef; M = STILL; lost = false; }
@@ -108,7 +128,7 @@ async function readPage(since, quiet, handThere) {
     if (fresh) log.reads.push({ readySec: +(ready / 1000).toFixed(2), findSec: +(r.ms.find / 1000).toFixed(2), readSec: +(r.ms.read / 1000).toFixed(2), size: W + 'x' + H, lines: r.lines, pinyin: r.pinyin, text: found.map(s => s.text) });
     else { log.lookedAgain = (log.lookedAgain || 0) + 1; if (log.reads.length) log.reads[log.reads.length - 1].text = found.map(s => s.text); }
     if (fresh || (!playing && found.length)) say(found.length ? `Ready in ${(ready / 1000).toFixed(1)} s. Point under a sentence, or tap one.` : 'No text found. Try more light, or move the book closer.');
-    list(); report(); prepare(page);
+    if (!playing || fresh) restMood(); list(); report(); prepare(page);
   } catch (e) { say(fail('reading', e)); } finally { busy = false; }
 }
 // Prepare the voice before the finger arrives: first the beginning of every sentence, then the rest.
@@ -139,7 +159,7 @@ async function synth(text, lang) {
 let turn = 0;
 async function speak(s, restAt, how, onend) {
   stopVoice(); const my = ++turn; active = s; want = s; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0), parts = s.parts;
-  if (!prepared) say('Preparing the voice…');
+  mood('talk'); if (!prepared) say('Preparing the voice…');
   for (let i = 0; i < parts.length; i++) {
     while (!soundOf(s, i)) { if (s.bad || my !== turn) return; const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
     if (my !== turn) return; if (!i) say('Reading aloud: ' + s.text);
@@ -147,6 +167,7 @@ async function speak(s, restAt, how, onend) {
     if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
     await end; if (my !== turn) return;
   }
+  restMood();
   onend && onend();
 }
 function list() {
@@ -172,7 +193,7 @@ function crispness(W, H) {
 let rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, prevLook = null, badAt = 0; const times = [];
 // One loop looks at the live picture about ten times a second: where is the finger, has the book moved, is it a new page?
 async function watch() {
-  for (; ;) { await sleep(60); try { if (src && size()[0] && !document.hidden) look1(); } catch (e) { fail('watching', e); await sleep(1000); } }
+  for (; ;) { await sleep(60); try { if (src && size()[0] && !document.hidden && $('parents').hidden) look1(); } catch (e) { fail('watching', e); await sleep(1000); } }
 }
 function look1() {
   const [W, H] = size(), now0 = performance.now(), cur = look(); let p = null;
@@ -195,6 +216,7 @@ function look1() {
   const a = TRACK.align(ref, cur, M); let good = a.score > .5;
   if (good && noHand && page && page.sentences.length) { const b = page.sentences.flatMap(s => s.segs).slice(0, 14); if (TRACK.same(ref, cur, a.H, b, W, H) < .7) good = false; }
   if (good) { M = a.H; badAt = 0; lost = false; } else { if (!badAt) badAt = now; if (now - badAt > 250) lost = true; }
+  if (!playing && !busy && page) restMood();
   if (!page || src !== video) { if (page && p) point(p, W, H, now); else if (page) away(now); return; }
   // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
   if (badAt && !busy && now - badAt > (noHand ? 350 : 900) && now - page.at > 700 && (clear || now - badAt > 1500)) { readPage(now, true, !noHand); return; }
@@ -217,34 +239,33 @@ async function boot() {
   audio(); if (readerW) return; readerW = makeWorker(progress); voiceW = makeWorker(progress); const t = performance.now();
   loaded.duo = voiceW.call('voice', { name: 'duo' }); loaded.duo.then(() => { log.speed.voiceLoadSec = +((performance.now() - t) / 1000).toFixed(1); report(); });
   startHand().catch(e => fail('finger tracking', e));
-  watch(); await readerW.call('reader'); readerOk = true; say('Hold the page still…'); log.speed.readerLoadSec = +((performance.now() - t) / 1000).toFixed(1); await loaded.duo; report();
+  watch(); await readerW.call('reader'); readerOk = true; say('Hold the page still…'); restMood(); log.speed.readerLoadSec = +((performance.now() - t) / 1000).toFixed(1); await loaded.duo; report();
 }
 $('cam').onclick = async () => {
-  $('cam').disabled = true; $('stage').hidden = false; audio();
+  $('cam').disabled = true; show(true); $('stop').hidden = false; audio();
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
-    video.srcObject = stream; await video.play(); src = video; page = null; ref = null; seekAt = 0; log.device.camera = video.videoWidth + 'x' + video.videoHeight; $('stop').hidden = false; $('cam').hidden = true; report();
+    video.srcObject = stream; await video.play(); src = video; page = null; ref = null; seekAt = 0; log.device.camera = video.videoWidth + 'x' + video.videoHeight; restMood(); report();
     try { await navigator.wakeLock.request('screen'); } catch (e) { }
-  } catch (e) { fail('camera', (e.name || '') + ' ' + (e.message || '')); say('The camera did not open here (' + (e.name || e) + '). Tap “Allow” if asked, then try again. The sample pages below still work.'); $('cam').disabled = false; report(); return; }
+  } catch (e) { fail('camera', (e.name || '') + ' ' + (e.message || '')); say('The camera did not open here (' + (e.name || e) + '). Tap “Allow” if asked, then try again. The sample pages still work.'); $('cam').disabled = false; show(false); $('nocam').hidden = false; report(); return; }
   $('cam').disabled = false; try { await boot(); } catch (e) { say(fail('loading', e)); }
 };
-$('stop').onclick = () => { stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; src = null; page = null; active = null; tip = null; prevLook = null; ref = null; M = STILL; seekAt = 0; list(); $('stop').hidden = true; $('cam').hidden = false; vx.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
+$('stop').onclick = () => { stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; src = null; page = null; active = null; tip = null; prevLook = null; ref = null; M = STILL; seekAt = 0; list(); show(false); vx.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
 for (const b of document.querySelectorAll('[data-page]')) b.onclick = async () => {
-  audio(); if (stream) $('stop').onclick(); $('stage').hidden = false; const im = new Image(); im.src = b.dataset.page; await im.decode(); gen++; ref = null; M = STILL; lost = false; src = im; page = null; active = null; list();
+  audio(); if (stream) $('stop').onclick(); show(true); mood('wait'); const im = new Image(); im.src = b.dataset.page; await im.decode(); gen++; ref = null; M = STILL; lost = false; src = im; page = null; active = null; list();
   try { await boot(); while (busy) await sleep(50); if (src === im) await readPage(performance.now(), false, false); } catch (e) { say(fail('loading', e)); }
 };
 // Read every sentence in order, until something else is chosen.
 $('whole').onclick = () => {
-  audio(); const p = page; if (!p || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let i = 0;
+  audio(); $('parents').hidden = true; const p = page; if (!p || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let i = 0;
   const next = () => { while (i < p.sentences.length && p.sentences[i].bad) i++; if (page === p && i < p.sentences.length) speak(p.sentences[i++], performance.now(), 'page', next); };
   next();
 };
-$('again').onclick = () => { audio(); if (src && !busy) { lastHit = null; readPage(performance.now()); } };
+$('again').onclick = () => { audio(); $('parents').hidden = true; if (src && !busy) { lastHit = null; readPage(performance.now()); } };
 $('flip').onclick = () => { flip = !flip; prevLook = null; ref = null; M = STILL; seekAt = 0; if (src) $('again').onclick(); };
 for (const id of ['ven', 'vzh']) $(id).onchange = () => { stopVoice(); if (page) { for (const s of page.sentences) s.bad = false; list(); prepare(page); } };
 
 // ---- voice samples ----
-const player = new Audio();
 for (const b of document.querySelectorAll('[data-sample]')) b.onclick = () => { stopVoice(); speechSynthesis && speechSynthesis.cancel(); document.querySelectorAll('.on').forEach(x => x.classList.remove('on')); if (!player.paused && player.dataset.s === b.dataset.sample) { player.pause(); return; } player.src = b.dataset.sample; player.dataset.s = b.dataset.sample; b.classList.add('on'); player.onended = () => b.classList.remove('on'); player.play().catch(e => fail('sample', e)); };
 const LINE = { en: 'The little bear looked up at the moon. Good night, he whispered, and he closed his eyes.', zh: '小熊抬头看着月亮，轻轻地说：晚安。它慢慢长大了，还是觉得很快乐。' };
 function builtIn() {
@@ -273,7 +294,7 @@ if ($('speed')) $('speed').onclick = async () => {
 if (window.OFFLINE_FILES) (async () => {
   const box = $('offline'); box.hidden = false; const set = (en, zh) => { box.textContent = ZH ? zh : en; };
   set('Open the camera or a sample page once, with internet, to save everything.', '请先联网打开一次相机或样页，东西会存到这台设备里。');
-  const small = await caches.open('point-and-read-v4'), big = await caches.open('point-and-read-models-1');
+  const small = await caches.open('point-and-read-v5'), big = await caches.open('point-and-read-models-1');
   const full = async () => { const have = new Set([...await small.keys(), ...await big.keys()].map(r => new URL(r.url).pathname)); return window.OFFLINE_FILES.every(f => have.has(new URL(f, base).pathname)); };
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => { });
   while (!await full()) await sleep(1500); log.device.offline = true; set('Saved. This works without internet now.', '已保存好。现在没有网也能用。');
