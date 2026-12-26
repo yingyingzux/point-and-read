@@ -1,0 +1,215 @@
+// Text to speech that runs entirely on the device.
+// Plain script: works in a Web Worker and in Node (for tests).
+(function (root) {
+  'use strict';
+
+  // ---------- English: letters -> sounds (espeak-ng, compiled to WebAssembly) ----------
+  let phonemizeFn = null;
+  async function ipaChunks(text, phonemize) {
+    // espeak drops punctuation, so split on it and put it back.
+    const parts = text.split(/([,.!?;:…]+)/);
+    const out = [];
+    for (let i = 0; i < parts.length; i += 2) {
+      const words = parts[i].trim(), punct = (parts[i + 1] || '')[0] || '';
+      if (/[a-z0-9]/i.test(words)) {
+        const ipa = (await phonemize(words, 'en-us')).join(' ').trim();
+        out.push({ ipa, punct: punct === '…' ? '.' : punct });
+      } else if (out.length && punct) out[out.length - 1].punct = punct;
+    }
+    return out;
+  }
+
+  // ---------- Chinese: characters -> pinyin with tone numbers ----------
+  const DIGITS = '零一二三四五六七八九';
+  function numberToChinese(s) {
+    if (s.length > 4 || (s.length > 1 && s[0] === '0')) return [...s].map(d => DIGITS[+d]).join('');
+    let n = +s; if (n === 0) return '零';
+    const unit = ['', '十', '百', '千']; let out = '', zero = false;
+    const ds = String(n);
+    for (let i = 0; i < ds.length; i++) {
+      const d = +ds[i], u = ds.length - 1 - i;
+      if (d) { if (zero) out += '零'; zero = false; out += DIGITS[d] + unit[u]; } else zero = true;
+    }
+    return out.replace(/^一十/, '十');
+  }
+  // Common picture-book words whose reading depends on the word around them.
+  const CUSTOM = {
+    '长大': 'zhǎng dà', '长高': 'zhǎng gāo', '长出': 'zhǎng chū', '成长': 'chéng zhǎng', '长满': 'zhǎng mǎn', '长得': 'zhǎng de',
+    '地上': 'dì shàng', '睡觉': 'shuì jiào', '觉得': 'jué de', '还给': 'huán gěi', '种子': 'zhǒng zi', '种树': 'zhòng shù', '种花': 'zhòng huā', '种下': 'zhòng xià',
+    '快乐': 'kuài lè', '音乐': 'yīn yuè', '一行': 'yì háng', '银行': 'yín háng', '数一数': 'shǔ yi shǔ', '数星星': 'shǔ xīng xīng', '数数': 'shǔ shù',
+    '头发': 'tóu fa', '发现': 'fā xiàn', '重新': 'chóng xīn', '好奇': 'hào qí', '爱好': 'ài hào', '教我': 'jiāo wǒ', '教你': 'jiāo nǐ',
+    '倒水': 'dào shuǐ', '摔倒': 'shuāi dǎo', '空地': 'kòng dì', '着急': 'zháo jí', '睡着了': 'shuì zháo le', '睡不着': 'shuì bù zháo', '得赶快': 'děi gǎn kuài'
+  };
+  function pinyinTokens(text, PP) {
+    if (!PP.__ready) { PP.customPinyin && PP.customPinyin(CUSTOM); PP.__ready = 1; }
+    return PP.pinyin(text, { toneType: 'num', type: 'all', v: true });
+  }
+  // 地 is "de" after a describing word (轻轻地说) and "dì" when it means ground (草地, 地上).
+  const PLACE_BEFORE = '大土草空陆田荒天平山雪沙湿园绿工场菜落倒扫满在的此当本各外内基墓耕种该这那块片寸圣胜盆宝实林营', PLACE_AFTER = '上下里方面板球图铁毯震点位区道洞底带形主址理狱瓜窖盘段平';
+  function adverbDi(text, u, out) {
+    const prev = out[out.length - 1]; if (!prev || !prev.ch || PLACE_BEFORE.includes(prev.ch)) return false;
+    const next = (text.match(new RegExp(prev.ch + '地(.)')) || [])[1];
+    return !!next && /[\u3400-\u9fff]/.test(next) && !PLACE_AFTER.includes(next);
+  }
+  // [{py:'zhang3'} | {punct:','}]
+  function chineseUnits(text, PP) {
+    text = text.replace(/\d+/g, numberToChinese);
+    const map = { '，': ',', '、': ',', '；': ';', '：': ',', '。': '.', '？': '?', '！': '!', '…': '.', '—': ',', ',': ',', '.': '.', '?': '?', '!': '!' };
+    const out = [];
+    for (const u of pinyinTokens(text, PP)) {
+      if (u.isZh) {
+        let py = (u.origin === '地' && adverbDi(text, u, out)) ? 'de5' : u.pinyin.replace(/ü/g, 'v').replace(/0$/, '5'); if (!/\d$/.test(py)) py += '5';
+        out.push({ py, ch: u.origin });
+      }
+      else if (map[u.origin] && out.length && !out[out.length - 1].punct) out.push({ punct: map[u.origin] });
+    }
+    return out;
+  }
+  // Third-tone sandhi (3+3 -> 2+3) for voices that expect spoken tones.
+  function sandhi(units) {
+    const o = units.map(u => ({ ...u }));
+    for (let i = o.length - 2; i >= 0; i--)
+      if (o[i].py && o[i + 1].py && o[i].py.endsWith('3') && units[i + 1].py.endsWith('3') && o[i + 1].py.endsWith('3')) o[i].py = o[i].py.slice(0, -1) + '2';
+    return o;
+  }
+
+  // ---------- Inverse STFT for the Vocos vocoder ----------
+  function fft(re, im) { // in-place inverse radix-2, unscaled
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = 2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a), h = len >> 1;
+      for (let i = 0; i < n; i += len) {
+        let cr = 1, ci = 0;
+        for (let k = 0; k < h; k++) {
+          const p = i + k, q = p + h, xr = re[q] * cr - im[q] * ci, xi = re[q] * ci + im[q] * cr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi; re[p] += xr; im[p] += xi;
+          const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t;
+        }
+      }
+    }
+  }
+  function istft(mag, x, y, frames) {
+    const N = 1024, hop = 256, bins = 513, len = N + hop * (frames - 1);
+    const out = new Float32Array(len), norm = new Float32Array(len), win = new Float32Array(N);
+    for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    for (let t = 0; t < frames; t++) {
+      for (let k = 0; k < bins; k++) {
+        const j = k * frames + t; re[k] = mag[j] * x[j]; im[k] = mag[j] * y[j];
+        if (k && k < N / 2) { re[N - k] = re[k]; im[N - k] = -im[k]; }
+      }
+      im[0] = im[N / 2] = 0;
+      fft(re, im);
+      for (let i = 0; i < N; i++) { out[t * hop + i] += re[i] / N * win[i]; norm[t * hop + i] += win[i] * win[i]; }
+    }
+    for (let i = 0; i < len; i++) if (norm[i] > 1e-8) out[i] /= norm[i];
+    return out.slice(N / 2, len - N / 2);
+  }
+
+  // ---------- Finish: trim, soft fade, gentle even loudness ----------
+  function finish(pcm, rate, rms = 0.075) {
+    let a = 0, b = pcm.length; const th = 0.008;
+    while (a < b && Math.abs(pcm[a]) < th) a++; while (b > a && Math.abs(pcm[b - 1]) < th) b--;
+    a = Math.max(0, a - (rate * 0.04 | 0)); b = Math.min(pcm.length, b + (rate * 0.12 | 0));
+    const o = pcm.slice(a, b); let s = 0, c = 0, pk = 0;
+    for (const v of o) { if (Math.abs(v) > 0.01) { s += v * v; c++; } }
+    const g = c ? rms / Math.sqrt(s / c) : 1;
+    for (let i = 0; i < o.length; i++) { o[i] *= g; pk = Math.max(pk, Math.abs(o[i])); }
+    const lim = pk > 0.9 ? 0.9 / pk : 1, f = rate * 0.02 | 0;
+    for (let i = 0; i < o.length; i++) o[i] *= lim * Math.min(1, i / f, (o.length - 1 - i) / f);
+    return o;
+  }
+
+  // ---------- Engines ----------
+  // env: {ort, load(name)->Promise<ArrayBuffer>, phonemize, PP, opts}
+  const i64 = a => BigInt64Array.from(a, v => BigInt(v));
+  function parseTokens(buf) {
+    const m = {}; for (const l of new TextDecoder().decode(buf).split('\n')) { const i = l.lastIndexOf(' '); if (i >= 0 && l.length > i + 1) m[l.slice(0, i) || ' '] = +l.slice(i + 1); }
+    return m;
+  }
+  const IPA_FIX = [['ɝ', 'ɜɹ'], ['ɚ', 'əɹ'], ['eɪ', 'A'], ['aɪ', 'I'], ['ɔɪ', 'Y'], ['oʊ', 'O'], ['əʊ', 'O'], ['aʊ', 'W'], ['tʃ', 'ʧ'], ['dʒ', 'ʤ'], ['ː', ''], ['g', 'ɡ'], ['r', 'ɹ'], ['e', 'ɛ']];
+
+  async function matcha(env, cfg) {
+    const { ort } = env, so = env.opts || {};
+    const T = parseTokens(await env.load(cfg.tokens));
+    const am = await ort.InferenceSession.create(await env.load(cfg.model), so);
+    const voc = await ort.InferenceSession.create(await env.load(cfg.vocoder), so);
+    async function ids(text, lang) {
+      const chunks = [];
+      if (lang === 'en') {
+        for (const c of await ipaChunks(text, env.phonemize)) {
+          let s = c.ipa; if (cfg.fix) for (const [a, b] of IPA_FIX) s = s.split(a).join(b);
+          chunks.push([...s, c.punct].filter(ch => ch in T).map(ch => T[ch]));
+        }
+      } else {
+        let u = chineseUnits(text, env.PP); if (cfg.sandhi) u = sandhi(u);
+        let cur = [];
+        for (const x of u) {
+          if (x.py) { const k = x.py in T ? x.py : x.py.replace('5', '') in T ? x.py.replace('5', '') : null; if (k) cur.push(T[k]); else console.warn('no token', x.py); }
+          else if (x.punct in T) cur.push(T[x.punct]);
+        }
+        chunks.push(cur);
+      }
+      let all = [].concat(...chunks.map((c, i) => i && lang === 'en' ? [T[' '], ...c] : c));
+      if (cfg.bos) all = [T['^'], ...all, T['$']];
+      if (cfg.blank !== undefined) { const b = [cfg.blank]; for (const t of all) b.push(t, cfg.blank); all = b; }
+      return all;
+    }
+    return {
+      rate: cfg.rate,
+      async speak(text, lang, slow = 1) {
+        const x = await ids(text, lang);
+        const { mel } = await am.run({ x: new ort.Tensor('int64', i64(x), [1, x.length]), x_length: new ort.Tensor('int64', i64([x.length]), [1]), noise_scale: new ort.Tensor('float32', [cfg.noise ?? 0.667], [1]), length_scale: new ort.Tensor('float32', [slow], [1]) });
+        const r = await voc.run({ mels: mel });
+        return finish(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate);
+      }
+    };
+  }
+
+  async function piper(env, cfg) {
+    const { ort } = env;
+    const T = parseTokens(await env.load(cfg.tokens));
+    const m = await ort.InferenceSession.create(await env.load(cfg.model), env.opts || {});
+    return {
+      rate: cfg.rate,
+      async speak(text, lang, slow = 1) {
+        const seq = [T['^'], T['_']];
+        const put = ch => { if (ch in T) seq.push(T[ch], T['_']); };
+        if (lang === 'en') (await ipaChunks(text, env.phonemize)).forEach((c, i) => { if (i) put(' '); for (const ch of c.ipa.normalize('NFD')) put(ch); if (c.punct) put(c.punct); });
+        seq.push(T['$']);
+        const f = { input: new ort.Tensor('int64', i64(seq), [1, seq.length]), input_lengths: new ort.Tensor('int64', i64([seq.length]), [1]), scales: new ort.Tensor('float32', [cfg.noise ?? 0.5, slow, cfg.noiseW ?? 0.6], [3]) };
+        if (m.inputNames.includes('sid')) f.sid = new ort.Tensor('int64', i64([cfg.sid || 0]), [1]);
+        return finish((await m.run(f)).output.data, cfg.rate);
+      }
+    };
+  }
+
+  async function supertonic(env, cfg) {
+    const { ort } = env, so = env.opts || {};
+    const idx = new Int32Array(await env.load(cfg.indexer));
+    const st = new Float32Array((await env.load(cfg.voices)).slice(48));
+    const S = []; for (const n of ['dp', 'enc', 'vec', 'voc']) S.push(await ort.InferenceSession.create(await env.load(cfg[n]), so));
+    const [dp, enc, vec, voc] = S, v = cfg.voice, F = (d, s) => new ort.Tensor('float32', d, s);
+    const ttl = F(st.slice(v * 12800, v * 12800 + 12800), [1, 50, 256]), sdp = F(st.slice(128000 + v * 128, 128000 + v * 128 + 128), [1, 8, 16]);
+    return {
+      rate: 44100,
+      async speak(text, lang, slow = 1) {
+        text = text.normalize('NFKD').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim();
+        if (!/[.!?;:,'"]$/.test(text)) text += '.';
+        text = `<${lang}>${text}</${lang}>`;
+        const ids = Array.from(text, c => { const k = c.codePointAt(0); return k < idx.length ? idx[k] : -1; }), n = ids.length;
+        const ti = new ort.Tensor('int64', i64(ids), [1, n]), tm = F(new Float32Array(n).fill(1), [1, 1, n]);
+        const dur = (await dp.run({ text_ids: ti, style_dp: sdp, text_mask: tm })).duration.data[0] * slow;
+        const te = (await enc.run({ text_ids: ti, style_ttl: ttl, text_mask: tm })).text_emb;
+        const L = Math.ceil(dur * 44100 / 3072); let x = new Float32Array(144 * L);
+        for (let i = 0; i < x.length; i++) x[i] = Math.sqrt(-2 * Math.log(Math.max(1e-4, Math.random()))) * Math.cos(2 * Math.PI * Math.random());
+        const lm = F(new Float32Array(L).fill(1), [1, 1, L]);
+        for (let s = 0; s < cfg.steps; s++) x = (await vec.run({ noisy_latent: F(x, [1, 144, L]), text_emb: te, style_ttl: ttl, latent_mask: lm, text_mask: tm, current_step: F([s], [1]), total_step: F([cfg.steps], [1]) })).denoised_latent.data;
+        return finish((await voc.run({ latent: F(x, [1, 144, L]) })).wav_tts.data.slice(0, dur * 44100 | 0), 44100);
+      }
+    };
+  }
+
+  root.TTS = { matcha, piper, supertonic, chineseUnits, sandhi, ipaChunks, finish };
+})(typeof self !== 'undefined' ? self : globalThis);

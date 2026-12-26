@@ -1,0 +1,194 @@
+// Finds and reads printed text (English + simplified Chinese) on the device.
+// PP-OCRv5 mobile models through onnxruntime-web. Works in a Worker and in Node.
+(function (root) {
+  'use strict';
+  const isCJK = c => /[\u3400-\u9fff]/.test(c);
+
+  // --- image helpers. img = {data:RGBA, width, height} ---
+  function sample(img, x, y, out, o) {
+    const { data, width: w, height: h } = img;
+    x = x < 0 ? 0 : x > w - 1.001 ? w - 1.001 : x; y = y < 0 ? 0 : y > h - 1.001 ? h - 1.001 : y;
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = (y0 * w + x0) * 4, j = i + w * 4;
+    for (let c = 0; c < 3; c++) out[o + c] = (data[i + c] * (1 - fx) + data[i + 4 + c] * fx) * (1 - fy) + (data[j + c] * (1 - fx) + data[j + 4 + c] * fx) * fy;
+  }
+
+  function detInput(img, side) {
+    const s = Math.min(1, side / Math.max(img.width, img.height));
+    const w = Math.max(32, Math.round(img.width * s / 32) * 32), h = Math.max(32, Math.round(img.height * s / 32) * 32);
+    const t = new Float32Array(3 * w * h), px = [0, 0, 0], sx = img.width / w, sy = img.height / h, n = w * h;
+    const mean = [0.406, 0.456, 0.485], std = [0.225, 0.224, 0.229]; // BGR order
+    const two = sx > 1.5; // average 4 taps when shrinking a lot
+    const p2 = [0, 0, 0];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const cx = (x + 0.5) * sx - 0.5, cy = (y + 0.5) * sy - 0.5;
+      if (two) { px[0] = px[1] = px[2] = 0; for (const [dx, dy] of [[-.25, -.25], [.25, -.25], [-.25, .25], [.25, .25]]) { sample(img, cx + dx * sx, cy + dy * sy, p2, 0); px[0] += p2[0] / 4; px[1] += p2[1] / 4; px[2] += p2[2] / 4; } }
+      else sample(img, cx, cy, px, 0);
+      const k = y * w + x;
+      for (let c = 0; c < 3; c++) t[c * n + k] = (px[2 - c] / 255 - mean[c]) / std[c];
+    }
+    return { t, w, h, sx, sy };
+  }
+
+  function hull(p) {
+    p.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const half = q => { const r = []; for (const v of q) { while (r.length > 1 && cr(r[r.length - 2], r[r.length - 1], v) <= 0) r.pop(); r.push(v); } r.pop(); return r; };
+    return p.length < 3 ? p : half(p).concat(half(p.reverse()));
+  }
+  function minRect(h) {
+    let best = null;
+    for (let i = 0; i < h.length; i++) {
+      const a = h[i], b = h[(i + 1) % h.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!L) continue;
+      const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+      for (const p of h) { const u = p[0] * ux + p[1] * uy, v = -p[0] * uy + p[1] * ux; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+      const A = (u1 - u0) * (v1 - v0); if (!best || A < best.A) best = { A, ux, uy, u0, u1, v0, v1 };
+    }
+    return best;
+  }
+
+  // Probability map -> rotated line boxes {cx,cy,w,h,ux,uy} in image pixels. (ux,uy) = reading direction.
+  function boxes(prob, d) {
+    const { w, h, sx, sy } = d, seen = new Uint8Array(w * h), out = [], st = new Int32Array(w * h);
+    for (let s = 0; s < w * h; s++) {
+      if (seen[s] || prob[s] < 0.3) continue;
+      let n = 0, sum = 0, cnt = 0; st[n++] = s; seen[s] = 1; const lo = {}, hi = {};
+      while (n) {
+        const i = st[--n], x = i % w, y = i / w | 0; sum += prob[i]; cnt++;
+        if (!(y in lo) || x < lo[y]) lo[y] = x; if (!(y in hi) || x > hi[y]) hi[y] = x;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w || Y >= h) continue;
+          const j = Y * w + X; if (!seen[j] && prob[j] >= 0.3) { seen[j] = 1; st[n++] = j; }
+        }
+      }
+      if (cnt < 12 || sum / cnt < 0.55) continue;
+      const pts = []; for (const y in lo) { pts.push([lo[y] * sx, +y * sy], [(hi[y] + 1) * sx, +y * sy], [lo[y] * sx, (+y + 1) * sy], [(hi[y] + 1) * sx, (+y + 1) * sy]); }
+      const r = minRect(hull(pts)); if (!r) continue;
+      let bw = r.u1 - r.u0, bh = r.v1 - r.v0, { ux, uy } = r; const um = (r.u0 + r.u1) / 2, vm = (r.v0 + r.v1) / 2;
+      const cx = um * ux - vm * uy, cy = um * uy + vm * ux;
+      if (Math.abs(ux) < Math.SQRT1_2) { [bw, bh] = [bh, bw];[ux, uy] = [uy, -ux]; }
+      if (ux < 0) { ux = -ux; uy = -uy; }
+      if (Math.min(bw, bh) < 4) continue;
+      const g = bw * bh * 1.6 / (2 * (bw + bh)); // grow: the model marks a shrunken area
+      out.push({ cx, cy, w: bw + 2 * g, h: bh + 2 * g, ux, uy, score: sum / cnt });
+    }
+    return out;
+  }
+
+  function recInput(img, b) {
+    const H = 48, W = Math.min(1600, Math.max(48, Math.ceil(b.w / b.h * H / 16) * 16)), n = H * W, t = new Float32Array(3 * n), px = [0, 0, 0];
+    const cw = Math.min(W, b.w / b.h * H), vx = -b.uy, vy = b.ux;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (x >= cw) continue; // padding stays 0
+      const u = ((x + .5) / cw - .5) * b.w, v = ((y + .5) / H - .5) * b.h;
+      sample(img, b.cx + u * b.ux + v * vx, b.cy + u * b.uy + v * vy, px, 0);
+      const k = y * W + x; for (let c = 0; c < 3; c++) t[c * n + k] = px[2 - c] / 127.5 - 1;
+    }
+    return { t, W, cw };
+  }
+
+  function decode(p, T, C, dict) {
+    const chars = []; let last = 0;
+    for (let t = 0; t < T; t++) {
+      let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
+      if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi] : ' ', p: m, t }); last = mi;
+    }
+    return chars;
+  }
+
+  async function create({ ort, load, opts }) {
+    const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
+    const det = await ort.InferenceSession.create(new Uint8Array(await load('det.ort')), opts);
+    const rec = await ort.InferenceSession.create(new Uint8Array(await load('rec.onnx')), opts);
+    return {
+      async read(img, side = 960, onLine) {
+        const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
+        const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
+        const bs = boxes(pm, d), t2 = performance.now(), lines = [];
+        for (const b of bs) {
+          if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
+          const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]];
+          const [, T, C] = out.dims, ch = decode(out.data, T, C, dict); if (!ch.length) continue;
+          const conf = ch.reduce((s, c) => s + c.p, 0) / ch.length;
+          // position of each character along the line, 0..1
+          for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
+          lines.push({ ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }); onLine && onLine(lines.length, bs.length);
+        }
+        return { lines, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
+      }
+    };
+  }
+
+  // --- lines -> sentences ---
+  const END = /[.!?。！？…]/, CLOSE = /["'”’」』）)]/;
+  function sentences(lines, W, H) {
+    let L = lines.filter(l => l.conf > 0.6 && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
+    // page numbers: digits alone near the top or bottom edge of the text
+    L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > H * .72 || l.cy < H * .2)));
+    if (!L.length) return [];
+    // straighten with the common tilt, then sort into rows
+    const ang = L.map(l => Math.atan2(l.uy, l.ux)).sort((a, b) => a - b)[L.length >> 1], ca = Math.cos(-ang), sa = Math.sin(-ang);
+    L = L.map(l => ({ ...l, rx: l.cx * ca - l.cy * sa, ry: l.cx * sa + l.cy * ca }));
+    // group into blocks: same size, stacked closely, overlapping sideways
+    const blocks = [];
+    for (const l of L.sort((a, b) => a.ry - b.ry || a.rx - b.rx)) {
+      let best = null, bd = 1e9;
+      for (const b of blocks) for (const m of b) {
+        const hh = Math.max(m.h, l.h), ratio = Math.min(m.h, l.h) / hh, dy = l.ry - m.ry, gapx = Math.abs(l.rx - m.rx) - (l.w + m.w) / 2;
+        const same = Math.abs(dy) < hh * .5 && gapx < hh * 1.2, below = dy >= hh * .5 && dy < hh * 1.9 && gapx < 0;
+        if (ratio > .6 && (same || below)) { const D = Math.abs(dy) + Math.max(0, gapx); if (D < bd) { bd = D; best = b; } }
+      }
+      best ? best.push(l) : blocks.push([l]);
+    }
+    const top = b => Math.min(...b.map(l => l.ry)), left = b => Math.min(...b.map(l => l.rx - l.w / 2));
+    const mid = W * .5, spread = blocks.length > 1 && blocks.every(b => { const l = left(b), r = Math.max(...b.map(x => x.rx + x.w / 2)); return r < mid * 1.08 || l > mid * .92; });
+    blocks.sort((a, b) => spread && (left(a) > mid * .92) !== (left(b) > mid * .92) ? left(a) - left(b) : top(a) - top(b));
+    const out = [];
+    for (const b of blocks) {
+      const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => Math.abs(r[0].ry - l.ry) < Math.max(r[0].h, l.h) * .5); r ? r.push(l) : rows.push([l]); }
+      let cur = null; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
+      for (const l of rows.map(r => r.sort((p, q) => p.rx - q.rx)).flat()) {
+        const cs = l.chars; let from = 0;
+        const add = (a, z) => {
+          if (z <= a) return; let s = cs.slice(a, z).map(c => c.c).join('').trim(); if (!s) return;
+          if (!cur) cur = { text: '', segs: [], p: [] };
+          const pc = cur.text.slice(-1); if (cur.text) { if (/[A-Za-z]-$/.test(cur.text) && /^[a-z]/.test(s)) cur.text = cur.text.slice(0, -1); else if (!(isCJK(pc) || /[，。！？：；、“”]/.test(pc)) || /^[A-Za-z]/.test(s)) cur.text += ' '; }
+          cur.text += s; cur.p.push(...cs.slice(a, z).map(c => c.p));
+          const x0 = a === 0 ? 0 : (cs[a - 1].x + cs[a].x) / 2, x1 = z === cs.length ? 1 : (cs[z - 1].x + cs[z].x) / 2;
+          cur.segs.push({ x0, x1, cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy });
+        };
+        for (let i = 0; i < cs.length; i++) if (END.test(cs[i].c)) {
+          // "Mr." and "3.5" do not end a sentence
+          const word = cs.slice(from, i).map(c => c.c).join(''); if (cs[i].c === '.' && (/(^|\s)(Mr|Mrs|Ms|Dr|St)$/.test(word) || (cs[i + 1] && /[0-9a-z]/.test(cs[i + 1].c)))) continue;
+          let j = i + 1; while (j < cs.length && (END.test(cs[j].c) || CLOSE.test(cs[j].c))) j++;
+          const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
+          if (/^[a-z]/.test(rest)) continue; // “Boo!” said the owl.
+          flush();
+        }
+        add(from, cs.length);
+      }
+      flush();
+    }
+    return out.map((s, i) => {
+      const zh = (s.text.match(/[\u3400-\u9fff]/g) || []).length, en = (s.text.match(/[A-Za-z]+/g) || []).length;
+      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length, segs: s.segs };
+    });
+  }
+  function tidy(t, zh) {
+    t = t.replace(/\s+/g, ' ').trim();
+    if (zh) return t.replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
+    return t.replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
+  }
+
+  // Which sentence is a point under (or on)? x,y in image pixels.
+  function hit(sents, x, y) {
+    let best = null, bd = 1e9;
+    for (const s of sents) for (const g of s.segs) {
+      const dx = x - g.cx, dy = y - g.cy, u = dx * g.ux + dy * g.uy, v = -dx * g.uy + dy * g.ux;
+      const l = (g.x0 - .5) * g.w, r = (g.x1 - .5) * g.w, out = Math.max(0, l - u, u - r);
+      if (out > g.h * .6 || v < -g.h * .55 || v > g.h * 1.5) continue;
+      const D = Math.abs(v - g.h * .35) + out * 1.5; if (D < bd) { bd = D; best = s; }
+    }
+    return best;
+  }
+  root.OCR = { create, sentences, hit };
+})(typeof self !== 'undefined' ? self : globalThis);
