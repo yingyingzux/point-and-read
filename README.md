@@ -9,7 +9,16 @@ On x.yingyingz.com, Google Analytics counts visits; it gets no pictures, sound o
 
 把手指放在绘本的句子下面，就能听到朗读，支持英文和中文。全部在手机或 iPad 上运行，画面和声音不会上传。
 
-Built with PP-OCRv5 and MediaPipe (Apache 2.0), ONNX Runtime Web and pinyin-pro (MIT), espeak-ng (GPL 3), Kitten TTS (Apache 2.0, English voice), and a Chinese Matcha-TTS voice from the sherpa-onnx collection, whose author states no licence.
+Built with PP-OCRv5 and MediaPipe (Apache 2.0), ONNX Runtime Web and pinyin-pro (MIT), espeak-ng (GPL 3), and the two voices below.
+
+## Voices 声音来源
+
+| Voice | Source | Licence |
+|---|---|---|
+| Chinese 中文 | [matcha_tts_zh_en_20251010](https://modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010) by dengcunqin on ModelScope, with its Vocos vocoder, downloaded through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0. The author's page says the weights are free for commercial use |
+| English 英文 | [Kitten TTS](https://github.com/KittenML/KittenTTS) by KittenML | Apache 2.0 |
+
+The voice models were converted to smaller files for the web. Neither page says whose recordings the voices were trained on.
 
 ## Put it on a website
 
