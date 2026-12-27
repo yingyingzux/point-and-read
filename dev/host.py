@@ -7,14 +7,25 @@ for k in list(M):
         del M[k]
 json.dump(M,open(D+'models/manifest.json','w'))
 h=open(D+'index.html').read()
+# Visit counting, only on Yingying's own website. The first visit reloads itself once; that reload is not counted again.
+COUNT='''
+<script>
+if (/(^|\\.)yingyingz\\.com$/.test(location.hostname)) addEventListener('load', () => {
+  let again; try { again = sessionStorage.getItem('once') === '1'; if (again) sessionStorage.setItem('once', 2); } catch {}
+  document.getElementById('counted').hidden = false;
+  window.dataLayer = window.dataLayer || []; window.gtag = function () { dataLayer.push(arguments); };
+  gtag('js', new Date()); gtag('config', 'G-W2JSH7KK3C', { send_page_view: !again, allow_google_signals: false, allow_ad_personalization_signals: false });
+  const s = document.createElement('script'); s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=G-W2JSH7KK3C'; document.head.append(s);
+});
+</script>'''
 files=['./']+[os.path.relpath(os.path.join(d,f),D) for d,_,fs in os.walk(D) for f in fs]+['sw.js','icon.png','app.webmanifest'];files=[f for f in files if f not in('index.html','sw.js','lib/ort-wasm-simd.wasm')]
 big=[p for k in M if k!='hand.bin' for p in M[k]['parts']];small=[f for f in files if f not in big]
-h=h.replace('</title>','</title>\n<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">\n<script>window.OFFLINE_FILES='+json.dumps(files)+';if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>',1)
+h=h.replace('</title>','</title>\n<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">\n<script>window.OFFLINE_FILES='+json.dumps(files)+';if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>'+COUNT,1)
 open(D+'index.html','w').write(h)
 json.dump({'name':'Point and Read 点读','short_name':'点读','start_url':'./','display':'standalone','background_color':'#ffd640','theme_color':'#ffd640','icons':[{'src':'icon.png','sizes':'512x512','type':'image/png'}]},open(D+'app.webmanifest','w'),ensure_ascii=False)
 open(D+'_headers','w').write('/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n')
 open(D+'sw.js','w').write('''// Saves the app on the device so it opens without internet, and lets it use several processor cores.
-const NAME = 'point-and-read-v11', SMALL = '''+json.dumps(small)+''';
+const NAME = 'point-and-read-v12', SMALL = '''+json.dumps(small)+''';
 const key = u => new URL(u, self.registration.scope).pathname;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(NAME).then(async c => { for (const f of SMALL) { const r = await fetch(f, { cache: 'no-cache' }); if (r.ok) await c.put(key(f), r); } })); });
 self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (/^point-and-read-v/.test(k) && k !== NAME) await caches.delete(k); await self.clients.claim(); })()));

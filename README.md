@@ -2,6 +2,7 @@
 
 Point at a sentence in a picture book and hear it read aloud, in English or Mandarin.
 Reading, finger tracking and speech all run on the phone or iPad. No account, no AI service, and no pictures or sound leave the device.
+On x.yingyingz.com, Google Analytics counts visits; it gets no pictures, sound or book text. Copies on other websites do not count anything.
 
 - `docs/` is the finished web app, ready to be served from any web folder over https.
 - `home/` is the front page of the website that hosts it.

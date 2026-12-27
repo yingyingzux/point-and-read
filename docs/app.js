@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 10, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 11, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -331,7 +331,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v11')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v12')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }
@@ -351,7 +351,9 @@ $('copy').onclick = async () => { report(); try { await navigator.clipboard.writ
 // The facts that help to find a fault, short enough for an email link or a web address.
 const facts = more => JSON.stringify({ version: VERSION, device: log.device, speed: log.speed, make: log.make, errors: log.errors.slice(-6), prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
 // An email to the maker, whoever passed the app on. A plain link, so it works on every phone and computer.
-$('send').onclick = () => { const text = log.reads.slice(-3).map(r => r.text.join(' / ').slice(0, 120)); $('send').href = 'mailto:hi@yingyingz.com?subject=' + encodeURIComponent(ZH ? '点读的问题' : 'A problem with Point and Read') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是记录，请一起发出）\n' : 'What happened?\n\n\n(Please keep the record below)\n') + facts({ text })); };
+// The filled-in link never goes into the page, so visit counting cannot see the record or the book's words.
+const leave = (e, url, tab) => { e.preventDefault(); tab ? open(url, '_blank', 'noopener') : location.href = url; };
+$('send').onclick = e => { const text = log.reads.slice(-3).map(r => r.text.join(' / ').slice(0, 120)); leave(e, 'mailto:hi@yingyingz.com?subject=' + encodeURIComponent(ZH ? '点读的问题' : 'A problem with Point and Read') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是记录，请一起发出）\n' : 'What happened?\n\n\n(Please keep the record below)\n') + facts({ text }))); };
 // GitHub is public, so the sentences that were read are left out there.
-$('github').onclick = () => { $('github').href = 'https://github.com/yingyingzux/point-and-read/issues/new?title=' + encodeURIComponent(ZH ? '点读的问题：' : 'Problem: ') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是速度和出错信息）\n' : 'What happened?\n\n\n(Speeds and errors)\n') + '```\n' + facts() + '\n```'); };
+$('github').onclick = e => { leave(e, 'https://github.com/yingyingzux/point-and-read/issues/new?title=' + encodeURIComponent(ZH ? '点读的问题：' : 'Problem: ') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是速度和出错信息）\n' : 'What happened?\n\n\n(Speeds and errors)\n') + '```\n' + facts() + '\n```'), true); };
 requestAnimationFrame(draw); report();

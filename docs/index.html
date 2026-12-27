@@ -5,6 +5,15 @@
 <title>Point and Read 点读</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">
 <script>window.OFFLINE_FILES=["./", "ocr.js", "app.js", "watch.js", "worker.js", "tts.js", "track.js", "models/kit_txt-0.bin", "models/det_ort-0.bin", "models/hand_bin-0.bin", "models/duo_onnx-0.bin", "models/manifest.json", "models/voc16_onnx-1.bin", "models/duo_txt-0.bin", "models/kit_bin-0.bin", "models/duo_onnx-1.bin", "models/dict_txt-0.bin", "models/kit_onnx-0.bin", "models/kit_onnx-1.bin", "models/voc16_onnx-0.bin", "models/rec_onnx-0.bin", "lib/pinyin-pro.js", "lib/phonemizer.js", "lib/ort.wasm.min.js", "lib/words.js", "lib/ort-wasm-simd-threaded.wasm", "lib/mp/vision_bundle.mjs", "lib/mp/vision_wasm_internal.wasm", "lib/mp/vision_wasm_internal.js", "samples/page-en.jpg", "samples/page-zh.jpg", "icon.png", "app.webmanifest"];if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>
+<script>
+if (/(^|\.)yingyingz\.com$/.test(location.hostname)) addEventListener('load', () => {
+  let again; try { again = sessionStorage.getItem('once') === '1'; if (again) sessionStorage.setItem('once', 2); } catch {}
+  document.getElementById('counted').hidden = false;
+  window.dataLayer = window.dataLayer || []; window.gtag = function () { dataLayer.push(arguments); };
+  gtag('js', new Date()); gtag('config', 'G-W2JSH7KK3C', { send_page_view: !again, allow_google_signals: false, allow_ad_personalization_signals: false });
+  const s = document.createElement('script'); s.async = true; s.src = 'https://www.googletagmanager.com/gtag/js?id=G-W2JSH7KK3C'; document.head.append(s);
+});
+</script>
 <meta name="claude:search" content="A reading helper for a small child or a grandparent. One big button opens the camera over a picture book; pointing under a sentence reads it aloud in English or Chinese. The screen shows the camera picture and one large icon with a word or two. Language, speed and other choices open with a long press on the gear.">
 <meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
 <link rel="icon" href="data:,">
@@ -132,6 +141,7 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
   <h2 data-zh="存在这台设备里">On this device</h2>
   <p id="offline" role="status">…</p>
   <p data-zh="相机画面和声音只在这台设备里用，不会上传，也不会保存。五分钟没人用，相机会自动关闭。">Camera pictures and sound are used only on this device. They are never uploaded or saved. The camera closes by itself after five minutes without use.</p>
+  <p id="counted" hidden data-zh="这个网站用 Google Analytics 统计访问次数。它收不到照片、声音和书里的内容。">This website counts visits with Google Analytics. It gets no pictures, no sound and nothing from the book.</p>
   <details id="trouble"><summary data-zh="有问题？">Something wrong?</summary>
     <p data-zh="点一下，会打开邮件，收件人和内容都已经写好，发出去就行。它会直接到做点读的人那里。">Tap to open an email with everything filled in, then send. It goes straight to the person who makes this app.</p>
     <div class="row"><a class="btn main" id="send" href="mailto:hi@yingyingz.com" data-zh="发邮件">Send an email</a></div>
