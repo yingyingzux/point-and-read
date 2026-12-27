@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Yingying 的小作品 · Things Yingying makes</title>
+<meta name="description" content="点读 Point and Read: point at a sentence in a picture book and hear it read aloud, in English or Chinese.">
+<meta property="og:title" content="Yingying 的小作品 · Things Yingying makes">
+<meta property="og:description" content="点读：指一指绘本上的句子，就能听到朗读，中文英文都可以。">
+<link rel="icon" href="point-and-read/icon.png">
+<style>
+:root{color-scheme:light;--ink:#12353b;--teal:#0c5c66;--sun:#ffd640;--coral:#e84855}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;background:#fff;color:var(--ink);font:18px/1.6 ui-rounded,"SF Pro Rounded",Nunito,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+header,footer,.in{width:100%;max-width:1080px;margin:0 auto;padding-left:max(22px,env(safe-area-inset-left));padding-right:max(22px,env(safe-area-inset-right))}
+header{padding-top:26px;padding-bottom:22px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 24px}
+header h1{font-size:22px;line-height:1.3;margin:0}
+a{color:var(--teal);text-underline-offset:4px}
+a:focus-visible{outline:4px solid var(--coral);outline-offset:4px;border-radius:8px}
+/* one block for each project: copy a <section> to add the next one */
+section{background:var(--sun);padding:44px 0}
+.in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px 56px;align-items:center}
+.art{width:100%;height:auto;max-height:440px;display:block}
+h2{font-size:clamp(52px,9vw,88px);line-height:1;margin:0}
+h2+p{font-size:22px;font-weight:700;margin:8px 0 18px}
+.zh{font-size:24px;line-height:1.5;font-weight:700;margin:0 0 6px}
+.en{margin:0 0 26px;max-width:44ch}
+.go{display:inline-block;background:var(--coral);color:#fff;text-decoration:none;font-size:26px;font-weight:700;border-radius:28px;padding:14px 34px;box-shadow:0 6px 0 #b32c39}
+.go:active{transform:translateY(4px);box-shadow:0 2px 0 #b32c39}
+.note{font-size:16px;margin:24px 0 0}
+footer{margin-top:auto;padding-top:26px;padding-bottom:max(26px,env(safe-area-inset-bottom));display:flex;flex-wrap:wrap;gap:6px 28px}
+@media(max-width:720px){section{padding:28px 0 36px}.in{grid-template-columns:minmax(0,1fr)}.art{max-height:240px}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Yingying 的小作品</h1>
+  <span lang="en">Things Yingying makes</span>
+</header>
+<main>
+<section>
+  <div class="in">
+    <svg class="art" viewBox="0 0 600 460" role="img" aria-label="一只手指着书上的字 A hand pointing at the words in a book">
+    <ellipse cx="300" cy="392" rx="262" ry="26" fill="#e9b91c"/>
+    <path d="M300 118C240 78 150 70 52 82v278c98-12 188-4 248 34 60-38 150-46 248-34V82c-98-12-188-4-248 36z" fill="#0c5c66"/>
+    <path d="M300 112C242 74 160 64 70 74v270c90-10 172 0 230 36z" fill="#fff"/><path d="M300 112c58-38 140-48 230-38v270c-90-10-172 0-230 36z" fill="#f1f8f7"/>
+    <path d="M300 112v268c-16-10-34-18-54-24V88c20 6 38 14 54 24z" fill="#d5e6e4"/>
+    <circle cx="160" cy="180" r="50" fill="#8a5a36"/><circle cx="122" cy="140" r="19" fill="#8a5a36"/><circle cx="198" cy="140" r="19" fill="#8a5a36"/><ellipse cx="160" cy="196" rx="20" ry="15" fill="#f0d3ae"/><circle cx="143" cy="172" r="6"/><circle cx="177" cy="172" r="6"/><ellipse cx="160" cy="190" rx="6" ry="4"/>
+    <path d="M100 274q60-8 122 8M100 306q50-6 96 4" fill="none" stroke="#12353b" stroke-width="13" stroke-linecap="round"/>
+    <path d="M338 152q74-24 158-22" fill="none" stroke="#12353b" stroke-width="15" stroke-linecap="round"/>
+    <path d="M326 206q80-32 182-28v42q-98-4-182 26z" fill="#ffd640"/><path d="M340 222q74-22 156-22" fill="none" stroke="#12353b" stroke-width="15" stroke-linecap="round"/>
+    <path d="M400 266c0-26 38-26 38 0v76l54 14c26 7 40 24 36 50l-8 54H396l-52-74c-14-22 14-42 32-24l24 24z" fill="#f2b48c"/><path d="M438 266v76l54 14c26 7 40 24 36 50l-8 54h-46c18-52 12-86-52-96V254c10 0 16 5 16 12z" fill="#dc9468"/>
+    <rect x="405" y="254" width="26" height="24" rx="12" fill="#ffe1cd"/>
+  </svg>
+    <div>
+      <h2>点读</h2>
+      <p lang="en">Point and Read</p>
+      <p class="zh">指一指绘本上的句子，就能听到朗读。</p>
+      <p class="en" lang="en">Point at a sentence in a picture book and hear it read aloud, in English or Chinese.</p>
+      <a class="go" href="point-and-read/">打开点读</a>
+      <p class="note">请用手机或 iPad 打开。第一次要下载约 116 MB，之后没有网也能用。相机画面不会离开你的设备。<br><span lang="en">Best on a phone or iPad. The first start downloads about 116 MB, then it works offline. Camera pictures never leave your device.</span></p>
+    </div>
+  </div>
+</section>
+</main>
+<footer>
+  <a href="https://www.yingyingz.com/">我的个人网站 yingyingz.com</a>
+  <a href="https://github.com/yingyingzux/point-and-read">GitHub 上的代码</a>
+</footer>
+</body>
+</html>
