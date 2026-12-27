@@ -50,7 +50,7 @@ const memory = () => ({ mb: heap ? Math.round(heap.buffer.byteLength / 1048576) 
 const jobs = {
   init(m) {
     base = m.base; manifest = m.manifest; 
-    threads = self.crossOriginIsolated ? Math.min(3, navigator.hardwareConcurrency || 1) : 1;
+    threads = self.crossOriginIsolated ? Math.min(2, navigator.hardwareConcurrency || 1) : 1; // a third core makes nothing faster here, only warmer
     ort.env.wasm.numThreads = threads; ort.env.wasm.wasmPaths = base + 'lib/'; ort.env.logLevel = 'error'; env.ort = ort;
     tidy();
     return { threads };
