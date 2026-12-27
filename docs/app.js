@@ -114,7 +114,7 @@ async function snap(more = {}) {
   return watchW.call('look', { pic, flip, boxes, ...more }, [pic]);
 }
 const sounds = new Map(); // speech already made, by voice and text
-async function readPage(since, quiet, handThere) {
+async function readPage(since, quiet, handThere, uncovered) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
   if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); }
   try {
@@ -124,8 +124,10 @@ async function readPage(since, quiet, handThere) {
     const old = page; let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
     if (quiet) {
       const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1);
-      if (!m && sure < .9 && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < 4) { old.at = performance.now() - 500; return; } // a blurred look: keep what we know
-      if (m) found = m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
+      if (!m && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < 4) { old.at = performance.now() - 500; return; } // a blurred look: keep what we know
+      const letters = l => l.reduce((n, s) => n + s.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0);
+      // Something lay on the page the first time and is gone now: if there is as much text as before, trust the new look.
+      if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
       M = (await watchW.call('adopt')).H; if (my !== gen) return; lost = false; badAt = 0;
       if (m && active && !found.includes(active)) active = found.find(s => OCR.alike(s.text, active.text) > .55) || null;
       if (m && lastHit && !found.includes(lastHit)) lastHit = found.find(s => OCR.alike(s.text, lastHit.text) > .55) || lastHit;
@@ -179,7 +181,7 @@ async function speak(s, restAt, how, onend) {
 }
 // Not sure what a sentence says? Look once more; still not sure, say so kindly instead of reading nonsense.
 const SURE = .8, SORRY = { zh: '我们再试一次。', en: "Let's try again." };
-let sayUntil = 0;
+let sayUntil = 0, sharp = false, changedAt = 0;
 async function choose(s, restAt, how) {
   used(); if (s.conf >= SURE) return speak(s, restAt, how);
   stopVoice(); active = s; dirty = true; mood('look'); sayUntil = performance.now() + 1500; const my = turn;
@@ -230,21 +232,23 @@ function digest(r) {
   const noHand = now - handAt > 700;
   // 2. is the picture steady and sharp?
   calm = r.move < .012 ? calm + 1 : 0; crisp.push([now, r.crisp]); crisp = crisp.filter(x => now - x[0] < 1500);
-  const clear = src !== video || (crisp.length > 3 && r.crisp >= .8 * Math.max(...crisp.map(x => x[1])));
+  const clear = sharp = src !== video || (crisp.length > 3 && r.crisp >= .8 * Math.max(...crisp.map(x => x[1])));
   // 3. no page yet: read as soon as it is fairly steady, and after 1.2 s in any case
   if (!page && !busy && src === video && readerOk) {
     if (!seekAt) seekAt = now; if (clear && (calm >= 2 || now - seekAt > 450) || now - seekAt > 1200) { const t = seekAt; seekAt = 0; readPage(t, false, !noHand); } return;
   }
   if (!r.track || !page) return;
   // 4. follow the page
-  const a = r.track, good = a.score > .5 && (!noHand || a.same >= .7);
+  const a = r.track, good = a.score > .5 && ((!noHand && !lost) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
   if (good) { M = a.H; badAt = 0; lost = false; } else { if (!badAt) badAt = now; if (now - badAt > 300) lost = true; }
   if (!playing && !busy && now > sayUntil) restMood();
   if (src === video && !busy) {
     // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
     if (badAt && now - badAt > (noHand ? 350 : 900) && now - page.at > 700 && (clear || now - badAt > 1500)) return void readPage(now, true, !noHand);
+    // A hand that was there when the page was read has left: what it hid can be read now.
+    if (!r.covered || !noHand || !calm) changedAt = now; else if (good && clear && !playing && page.looks < 6 && now - changedAt > 700) return void readPage(now, true, false, true);
     // 5. read again quietly when a hand was covering the page, or new parts came into view
-    if (good && clear && !p && !playing && page.looks < 6 && now - page.at > (page.unsure && page.looks < 2 ? 300 : 1500) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || page.looks < (page.unsure ? 3 : 2))) return void readPage(now, true, !noHand);
+    if (good && clear && !p && !playing && page.looks < 6 && now - page.at > (page.looks < 2 ? 250 : 1500) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || (!r.covered && page.looks < (page.unsure ? 3 : 2)))) return void readPage(now, true, !noHand);
   }
   if (p && !lost) point(p, W, H, now); else if (!p) away(now);
 }

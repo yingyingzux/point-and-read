@@ -112,12 +112,35 @@
     return bs;
   }
 
+  // Pages curve near the fold, and long lines curve with them. Follow the line's middle in the finder's map and straighten it.
+  function unbend(prob, d, b) {
+    if (b.w < b.h * 5) return b; const { w, h, sx, sy } = d, N = 28, pts = [], step = Math.min(sx, sy) * .5; let last = 0;
+    const order = [...Array(N).keys()].sort((a, c) => Math.abs(a - N / 2) - Math.abs(c - N / 2)), mids = {};
+    for (const i of order) {
+      const u = ((i + .5) / N - .5) * b.w * .96, near = i < N / 2 ? mids[i + 1] : mids[i - 1], want = near === undefined ? last : near; let best = null, from = null;
+      for (let v = -b.h / 2; v <= b.h / 2 + step; v += step) {
+        const x = (b.cx + u * b.ux - v * b.uy) / sx | 0, y = (b.cy + u * b.uy + v * b.ux) / sy | 0, on = v <= b.h / 2 && x >= 0 && y >= 0 && x < w && y < h && prob[y * w + x] >= .3;
+        if (on && from === null) from = v; else if (!on && from !== null) { const m = (from + v) / 2; if (!best || Math.abs(m - want) < Math.abs(best.v - want)) best = { u: u / b.w, v: m, t: v - from }; from = null; }
+      }
+      if (best) { pts.push(best); mids[i] = best.v; } else if (near !== undefined) mids[i] = near;
+    }
+    if (pts.length < N * .5) return b;
+    let use = pts, f = [0, 0, 0];
+    for (let k = 0; k < 2; k++) {
+      const S = [0, 0, 0, 0, 0], T = [0, 0, 0]; for (const p of use) for (let i = 0; i < 5; i++) { S[i] += p.u ** i; if (i < 3) T[i] += p.v * p.u ** i; }
+      const A = [[S[0], S[1], S[2], T[0]], [S[1], S[2], S[3], T[1]], [S[2], S[3], S[4], T[2]]];
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) if (i !== j) { const q = A[j][i] / A[i][i]; for (let c = i; c < 4; c++) A[j][c] -= q * A[i][c]; }
+      f = A.map((r, i) => r[3] / r[i]); const off = p => Math.abs(p.v - f[0] - f[1] * p.u - f[2] * p.u * p.u); use = pts.filter(p => off(p) < b.h * .12); if (use.length < N * .4) return b;
+    }
+    const thick = use.map(p => p.t).sort((a, c) => a - c)[use.length * .6 | 0], tall = thick + 1.6 * b.w * thick / (b.w + thick); if (!f.every(Number.isFinite) || Math.abs(f[2]) / 4 < tall * .1) return b;
+    return { ...b, h: Math.min(b.h, tall * 1.06), bend: f };
+  }
   function recInput(img, b) {
     const H = 48, W = Math.min(1600, Math.max(48, Math.ceil(b.w / b.h * H / 16) * 16)), n = H * W, t = new Float32Array(3 * n), px = [0, 0, 0];
     const cw = Math.min(W, b.w / b.h * H), vx = -b.uy, vy = b.ux;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       if (x >= cw) continue; // padding stays 0
-      const u = ((x + .5) / cw - .5) * b.w, v = ((y + .5) / H - .5) * b.h;
+      const u = ((x + .5) / cw - .5) * b.w, U = u / b.w, v = ((y + .5) / H - .5) * b.h + (b.bend ? b.bend[0] + b.bend[1] * U + b.bend[2] * U * U : 0);
       sample(img, b.cx + u * b.ux + v * vx, b.cy + u * b.uy + v * vy, px, 0);
       const k = y * W + x; for (let c = 0; c < 3; c++) t[c * n + k] = px[2 - c] / 127.5 - 1;
     }
@@ -147,10 +170,27 @@
     const chars = []; let last = 0;
     for (let t = 0; t < T; t++) {
       let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
-      if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi].replace(/[Ａ-Ｚａ-ｚ０-９]/, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : ' ', p: m, t }); last = mi;
+      if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi].replace(/[Ａ-Ｚａ-ｚ０-９]/, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : ' ', p: m, t, alt: [] }); last = mi;
+      if (mi && m < .9) { const a = chars[chars.length - 1].alt; for (let c = 1; c < Math.min(C, dict.length); c++) if (c !== mi && p[o + c] > .003) a.push([dict[c], p[o + c]]); }
     }
     return chars;
   }
+  // Second thoughts about doubtful letters, with help from common words (words.js, may be missing)
+  let pairs = null; const hasPair = (a, b) => { if (!pairs) { pairs = new Map(); if (root.WORDS) for (const w of root.WORDS.zh.split(' ')) pairs.set(w[0], w); } const w = pairs.get(a); return !!w && w.indexOf(b, 1) > 0; };
+  const HAN = /[\u3400-\u9fff]/;
+  function mend(ch) {
+    ch.forEach((c, i) => {
+      const next = d => { let j = i + d; while (ch[j] && !ch[j].c.trim()) j += d; return ch[j] ? ch[j].c : ''; }, a = next(-1), b = next(1);
+      if (c.c === '■' && (HAN.test(a) || HAN.test(b))) c.c = '回'; // decorative letters draw it as a full box
+      if (/[.．·]/.test(c.c) && (HAN.test(a) || /[”」』）]/.test(a)) && !/[0-9A-Za-z.．]/.test(b)) c.c = '。';
+      else if (/[，,]/.test(c.c) && HAN.test(a) && c.alt.reduce((n, [d, p]) => n + (/[.．。]/.test(d) ? p : 0), 0) > .06) c.c = '。';
+      if (HAN.test(c.c) && c.alt.length && !hasPair(a, c.c) && !hasPair(c.c, b)) { const d = c.alt.filter(([d]) => HAN.test(d) && (hasPair(a, d) || hasPair(d, b))).sort((x, y) => y[1] - x[1])[0]; if (d) c.c = d[0]; }
+    });
+    return ch;
+  }
+  // "litle" -> "little": two equal letters side by side are easily read as one
+  const respell = t => root.WORDS ? t.replace(/[A-Za-z]+(?![A-Za-z]|['’])/g, (w, i) => { const k = w.toLowerCase(), g = Object.prototype.hasOwnProperty.call(root.WORDS.en, k) && root.WORDS.en[k]; if (!g || /['’]/.test(t[i - 1] || '') || (w !== k && k.length < 4)) return w; // "Ben" is a name, not "been"
+    return w === w.toUpperCase() && w.length > 1 ? g.toUpperCase() : w[0] !== k[0] ? g[0].toUpperCase() + g.slice(1) : g; }) : t;
 
   async function create({ ort, load, opts }) {
     const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
@@ -163,12 +203,13 @@
         const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
         bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0; const chinese = [];
-        for (const b of bs) {
+        for (let b of bs) {
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
           if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
           if (pinyin >= 2 && chinese.some(c => above(b, c) && b.h < c.h * .7)) { skipped++; continue; }
+          if (!b.lone) b = unbend(pm, d, b);
           const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]];
-          const [, T, C] = out.dims, ch = decode(out.data, T, C, dict); if (!ch.length) continue;
+          const [, T, C] = out.dims, ch = mend(decode(out.data, T, C, dict)); if (!ch.length) continue;
           if (b.lone && !/^[aAI]$/.test(ch.map(c => c.c).join('').trim())) continue;
           const conf = ch.reduce((s, c) => s + c.p, 0) / ch.length;
           // position of each character along the line, 0..1
@@ -183,9 +224,9 @@
   }
 
   // --- lines -> sentences ---
-  const END = /[.!?。！？…]/, CLOSE = /["'”’」』）)]/;
+  const END = /[.!?。！？…．]/, SAID = /^[^“”。！？!?.]{0,12}(说|问|喊|叫|道|答|想|笑)[^“”]{0,6}([。！？!?.，,]|$)/, CLOSE = /["'”’」』）)]/;
   function sentences(lines, W, H) {
-    let L = lines.filter(l => l.conf > (l.text.length < 3 && !/^[AaI]$/.test(l.text) ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
+    let L = lines.filter(l => l.conf > (l.text.length < 3 && !/^[AaI]$|^[\u3400-\u9fff][。！？]$/.test(l.text) ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
     const chinese = L.filter(l => isCJK(l.text)), before = L.length; L = L.filter(l => !isPinyin(l, chinese));
     // this page prints pinyin: also drop badly read bits of it
     if (L.length < before) L = L.filter(l => isCJK(l.text) || !(chinese.some(c => above(l, c) && l.h < c.h * .7) || (toned(l.text) && pinyinShare(l.text) > .8)));
@@ -232,6 +273,7 @@
         }
       }
       const flat = rows.flat().filter(l => l.chars.length);
+      flat.forEach((l, i) => { if (i && !b.mixed) { const p = flat[i - 1].chars, two = [...p.slice(-2), ...l.chars.slice(0, 2)]; if (two.every(c => c.alt)) mend(two); } }); // a word split over two lines
       for (const [k, l] of flat.entries()) {
         const cs = l.chars, more = flat[k + 1] && /^[a-z]/.test(flat[k + 1].chars[0].c); let from = 0;
         if (b.mixed && flat[k + 1] && cs.length > 1 && cs[cs.length - 1].c === '.' && (l.text.match(/[A-Z]/g) || []).length > l.text.length * .5) cs[cs.length - 1].c = ','; // a title goes on over its lines
@@ -250,6 +292,7 @@
           let j = i + 1; while (j < cs.length && (END.test(cs[j].c) || CLOSE.test(cs[j].c))) j++;
           const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
           if (/^[a-z]/.test(rest) || (!rest && more)) continue; // “Boo!” said the owl.
+          if (/[”」』]/.test(cs[j - 1].c) && !/[:：][“「『]/.test((cur ? cur.text : '')) && SAID.test(rest || (flat[k + 1] ? flat[k + 1].text : ''))) continue; // “快来！”它大喊。
           flush();
         }
         add(from, cs.length);
@@ -264,7 +307,7 @@
   function tidy(t, zh) {
     t = t.replace(/\s+/g, ' ').trim();
     if (zh) return t.replace(/免子/g, '兔子').replace(/([，。])\1+/g, '$1').replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
-    return t.replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
+    return respell(t).replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
   }
 
   // Which sentence is a point under (or on)? x,y in image pixels.

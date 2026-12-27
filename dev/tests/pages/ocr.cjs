@@ -1,0 +1,5 @@
+// Text only: is every sentence of the clean photos read exactly? usage: node ocr.cjs i n
+const fs=require('fs'),T=JSON.parse(fs.readFileSync('/home/user/bench/truth.json')),ort=require('/home/user/dl/t/onnxruntime-web_1.18.0/package/dist/ort.node.min.js');ort.env.wasm.numThreads=1;ort.env.logLevel='error';
+for(const f of ['lib/words.js','ocr.js'])(0,eval)(fs.readFileSync('/home/user/app/'+f,'utf8'));const n=s=>s.toLowerCase().replace(/[^0-9a-z\u3400-\u9fff]/g,'');
+(async()=>{const o=await OCR.create({ort,load:async f=>fs.readFileSync('/home/user/app/models/'+f),opts:{executionProviders:['wasm']}});let i=0;const C={};
+for(const k in T)for(const c of ['flat','tilt','dim','small','cover','far']){if(i++%+process.argv[3]!=+process.argv[2])continue;const r=await o.read({data:fs.readFileSync(`/tmp/raw/${k}_${c}.rgba`),width:1920,height:1440},960),S=OCR.sentences(r.lines,1920,1440).map(s=>s.text);C[c]=C[c]||[0,0];for(const t of T[k]){C[c][1]++;if(S.some(s=>n(s)===n(t.t)))C[c][0]++;else console.log(k,c,t.t,' ||| ',S.filter(s=>[...n(s)].filter(x=>n(t.t).includes(x)).length>n(t.t).length*.5).join(' / '))}}console.log(JSON.stringify(C));process.exit(0)})()

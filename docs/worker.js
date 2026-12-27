@@ -1,6 +1,6 @@
 // Runs the heavy work off the screen thread. One copy reads text, another speaks.
 'use strict';
-importScripts('lib/ort.wasm.min.js', 'ocr.js', 'tts.js');
+importScripts('lib/ort.wasm.min.js', 'lib/words.js', 'ocr.js', 'tts.js');
 let base, manifest, threads = 1, opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 const engines = {}; let reader = null;
 

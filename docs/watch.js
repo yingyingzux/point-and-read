@@ -26,6 +26,42 @@ function crispness(img) {
   for (let y = h >> 2; y < h * 3 >> 2; y += 2) for (let x = w >> 2; x < w * 3 >> 2; x += 2) { const i = (y * w + x) * 4 + 1, a = d[i] - d[i + 4], b = d[i] - d[i + w * 4]; n += a * a + b * b; } return n;
 }
 
+// What lies on the page that was not there when it was read? Usually the hand. Everything else becomes plain, the hand is
+// made larger and brighter, so the finger finder sees it on a busy or dim page, far away, or cut off by the edge of the picture.
+const SIDE = 320; let frame = null;
+function alone(img, old, cur, H) {
+  const { width: w, height: h, data: C } = cur, R = old.data, B = TRACK.inv(H), n = w * h, at = new Int32Array(n).fill(-1), diff = new Uint16Array(n), gain = [1, 1, 1];
+  if (old.width !== w || old.height !== h) return null;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const [X, Y] = TRACK.map(B, x + .5, y + .5, w, h), a = X | 0, b = Y | 0; if (X >= 1 && Y >= 1 && a < w - 1 && b < h - 1) at[y * w + x] = b * w + a; }
+  for (let c = 0; c < 3; c++) { const q = []; for (let i = 0; i < n; i += 7) if (at[i] >= 0) q.push((C[i * 4 + c] + 4) / (R[at[i] * 4 + c] + 4)); if (q.length < n / 40) return null; gain[c] = median(q); }
+  const some = []; let light = 0;
+  for (let i = 0; i < n; i++) {
+    light += C[i * 4 + 1]; if (at[i] < 0) continue; let best = 999;
+    for (const d of [0, 1, -1, w, -w]) { const k = (at[i] + d) * 4, j = i * 4, v = Math.abs(C[j] - R[k] * gain[0]) + Math.abs(C[j + 1] - R[k + 1] * gain[1]) + Math.abs(C[j + 2] - R[k + 2] * gain[2]); if (v < best) best = v; }
+    diff[i] = best; if (i % 5 === 0) some.push(best);
+  }
+  light /= n; const least = Math.max(10 + light * .16, median(some) * 4), mark = new Uint8Array(n), keep = new Uint8Array(n); let x0 = w, x1 = 0, y0 = h, y1 = 0, sum = 0, many = 0;
+  for (let i = 0; i < n; i++) if (diff[i] > least && !mark[i]) {
+    const st = [i], all = []; mark[i] = 1; while (st.length) { const j = st.pop(); all.push(j); const x = j % w; for (const k of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) if (k >= 0 && k < n && !mark[k] && diff[k] > least) { mark[k] = 1; st.push(k); } }
+    if (all.length < n * .005) continue; for (const j of all) { const x = j % w, y = j / w | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); sum += C[j * 4] * .3 + C[j * 4 + 1] * .59 + C[j * 4 + 2] * .11; many++; for (let b = Math.max(0, y - 2); b <= Math.min(h - 1, y + 2); b++) for (let a = Math.max(0, x - 2); a <= Math.min(w - 1, x + 2); a++) keep[b * w + a] = 1; }
+  }
+  if (!many) return frame = null;
+  // a square around it, kept from look to look while the hand still fits well
+  const k = img.width / w, need = Math.max(x1 - x0, y1 - y0) + 5, f = frame;
+  if (!f || need * 1.15 > f.side || need * 2.6 < f.side || x0 - 2 < f.x || y0 - 2 < f.y || x1 + 3 > f.x + f.side || y1 + 3 > f.y + f.side) { const side = Math.max(need * 1.6, 24); frame = { side, x: (x0 + x1 + 1 - side) / 2, y: (y0 + y1 + 1 - side) / 2 }; }
+  const out = new Uint8ClampedArray(SIDE * SIDE * 4).fill(225), up = Math.min(6, Math.max(1, 125 / Math.max(8, sum / many))), S = img.data, W = img.width, t = frame.side / SIDE, taps = up > 1.6 ? [-1.6, 0, 1.6].flatMap(a => [-1.6, 0, 1.6].map(b => [a, b])) : [[0, 0]];
+  for (let y = 0; y < SIDE; y++) for (let x = 0; x < SIDE; x++) {
+    const a = frame.x + (x + .5) * t, b = frame.y + (y + .5) * t; if (a < 0 || b < 0 || a >= w || b >= h || !keep[(b | 0) * w + (a | 0)]) continue;
+    const o = (y * SIDE + x) * 4; let r0 = 0, r1 = 0, r2 = 0;
+    for (const [dx, dy] of taps) { // brightened pictures are grainy, so average more of them
+      const u = Math.max(0, Math.min(W - 1.01, a * k - .5 + dx)), v = Math.max(0, Math.min(img.height - 1.01, b * k - .5 + dy)), p = u | 0, q = v | 0, g = u - p, e = v - q, i = (q * W + p) * 4, j = i + W * 4, A = (1 - g) * (1 - e), B = g * (1 - e), D = (1 - g) * e, E = g * e;
+      r0 += S[i] * A + S[i + 4] * B + S[j] * D + S[j + 4] * E; r1 += S[i + 1] * A + S[i + 5] * B + S[j + 1] * D + S[j + 5] * E; r2 += S[i + 2] * A + S[i + 6] * B + S[j + 2] * D + S[j + 6] * E;
+    }
+    out[o] = r0 * up / taps.length; out[o + 1] = r1 * up / taps.length; out[o + 2] = r2 * up / taps.length;
+  }
+  for (let i = 3; i < out.length; i += 4) out[i] = 255; return { img: new ImageData(out, SIDE, SIDE), x: frame.x / w, y: frame.y / h, sx: frame.side / w, sy: frame.side / h };
+}
+
 const mk = delegate => Landmarker.createFromOptions(files, { baseOptions: { modelAssetPath: base + 'models/hand_bin-0.bin', delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: .3, minHandPresenceConfidence: .3, minTrackingConfidence: .3 });
 async function startHand() {
   Landmarker = (await import(base + 'lib/mp/vision_bundle.mjs')).HandLandmarker;
@@ -48,9 +84,12 @@ function pointing(L, asp) {
 }
 // A hand reaching over the page, not just a thumb at its edge
 const over = L => L.filter(p => p.x > .15 && p.x < .85 && p.y > .1 && p.y < .85).length > 10;
-function finger(img) {
+let plain = false; // the last try with only the hand found nothing: look at the whole picture next
+function finger(img, only) {
+  const zoom = !plain && only, whole = img; if (zoom) img = zoom.img;
   const t = Math.max(last + 1, performance.now()); last = t; const t0 = performance.now(), r = hand.detectForVideo(img, t); times.push(performance.now() - t0); if (times.length > 40) times.shift();
-  const asp = img.height / img.width, L = (r.landmarks || []).find(l => pointing(l, asp)); if (!L) { tip = null; return { seen: (r.landmarks || []).some(over), tip: null }; }
+  for (const l of r.landmarks || []) if (zoom) for (const p of l) { p.x = zoom.x + p.x * zoom.sx; p.y = zoom.y + p.y * zoom.sy; } plain = !!zoom && !(r.landmarks || []).length;
+  const asp = whole.height / whole.width, L = (r.landmarks || []).find(l => pointing(l, asp)); if (!L) { tip = null; return { seen: (r.landmarks || []).some(over), tip: null }; }
   const p = { x: L[8].x + (L[8].x - L[7].x) * .3, y: L[8].y + (L[8].y - L[7].y) * .3 }; tip = tip ? { x: tip.x * .3 + p.x * .7, y: tip.y * .3 + p.y * .7 } : p; return { seen: true, tip };
 }
 
@@ -60,15 +99,15 @@ const jobs = {
   // pic: the picture. full: also hand back every pixel and remember this moment, for reading. fresh: forget the old page.
   look(m) {
     const { pic, flip } = m, W = pic.width, H = pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
-    const img = pixels('small', pic, w, h, flip), cur = TRACK.pyramid(quarter(img)), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null;
+    const img = pixels('small', pic, w, h, flip), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null; cur.img = small;
     if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; if (m.fresh) { ref = cur; M = I3; next = null; } else next = { ref: cur, M: I3 }; }
     pic.close && pic.close();
-    if (hand && !m.full) { out.hand = finger(img); settle(); }
     out.move = prev && prev[0].w === cur[0].w ? TRACK.shift(TRACK.align(prev, cur, I3).H) : 1; prev = cur;
     if (ref && !m.full) {
       const a = TRACK.align(ref, cur, M), same = a.score > .5 && m.boxes && m.boxes.length ? TRACK.same(ref, cur, a.H, m.boxes, W, H) : 1; if (a.score > .5) M = a.H; out.track = { H: a.H, score: a.score, seen: a.seen, same };
       if (next) { const b = TRACK.align(next.ref, cur, next.M); if (b.score > .5) next.M = b.H; }
     }
+    if (hand && !m.full) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there; out.hand = finger(img, there); settle(); }
     out.full = full; return out;
   },
   adopt() { if (next) { ref = next.ref; M = next.M; next = null; } return { H: M }; },
