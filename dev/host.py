@@ -1,13 +1,13 @@
 import os,re,json,shutil
 S='/home/user/site/';D='/home/user/host/point-and-read/';shutil.rmtree(D,ignore_errors=True);shutil.copytree(S,D)
-M=json.load(open(D+'models/manifest.json'));keep={'det.ort','rec.onnx','dict.txt','duo.onnx','duo.txt','voc16.onnx','hand.bin'}
+M=json.load(open(D+'models/manifest.json'));keep={'det.ort','rec.onnx','dict.txt','duo.onnx','duo.txt','voc16.onnx','hand.bin','amy.onnx','amy.txt'}
 for k in list(M):
     if k not in keep:
         for p in M[k]['parts']: os.remove(D+p)
         del M[k]
 json.dump(M,open(D+'models/manifest.json','w'))
 h=open(D+'index.html').read()
-h=h.replace('<option value="amy">Voice 2</option>','').replace('<option value="baker">Voice 2</option>','')
+h=h.replace('<option value="baker">Voice 2</option>','')
 h=re.sub(r'    <h3>Voice used here</h3>\n    <div class="row">','    <div class="row" hidden>',h)
 h=re.sub(r'<section id="fast">.*?</section>\n','',h,flags=re.S).replace('Point and Read: iPad test','Point and Read').replace('Point and Read iPad test','Point and Read')
 files=['./']+[os.path.relpath(os.path.join(d,f),D) for d,_,fs in os.walk(D) for f in fs]+['sw.js','icon.png','app.webmanifest'];files=[f for f in files if f not in('index.html','sw.js','lib/ort-wasm-simd.wasm')]
@@ -19,7 +19,7 @@ a=open(D+'app.js').read();a=a.replace("$('speed').onclick","if ($('speed')) $('s
 json.dump({'name':'Point and Read 点读','short_name':'点读','start_url':'./','display':'standalone','background_color':'#ffd640','theme_color':'#ffd640','icons':[{'src':'icon.png','sizes':'512x512','type':'image/png'}]},open(D+'app.webmanifest','w'),ensure_ascii=False)
 open(D+'_headers','w').write('/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n')
 open(D+'sw.js','w').write('''// Saves the app on the device so it opens without internet, and lets it use several processor cores.
-const NAME = 'point-and-read-v5', SMALL = '''+json.dumps(small)+''';
+const NAME = 'point-and-read-v6', SMALL = '''+json.dumps(small)+''';
 const key = u => new URL(u, self.registration.scope).pathname;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(NAME).then(async c => { for (const f of SMALL) { const r = await fetch(f, { cache: 'no-cache' }); if (r.ok) await c.put(key(f), r); } })); });
 self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (/^point-and-read-v/.test(k) && k !== NAME) await caches.delete(k); await self.clients.claim(); })()));

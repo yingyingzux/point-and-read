@@ -79,7 +79,7 @@
           const j = Y * w + X; if (!seen[j] && prob[j] >= 0.3) { seen[j] = 1; st[n++] = j; }
         }
       }
-      if (cnt < 12 || sum / cnt < 0.55) continue;
+      if (cnt < 6 || sum / cnt < (cnt < 40 ? .45 : .55)) continue;
       const pts = []; for (const y in lo) { pts.push([lo[y] * sx, +y * sy], [(hi[y] + 1) * sx, +y * sy], [lo[y] * sx, (+y + 1) * sy], [(hi[y] + 1) * sx, (+y + 1) * sy]); }
       const r = minRect(hull(pts)); if (!r) continue;
       let bw = r.u1 - r.u0, bh = r.v1 - r.v0, { ux, uy } = r; const um = (r.u0 + r.u1) / 2, vm = (r.v0 + r.v1) / 2;
@@ -93,6 +93,25 @@
     return out;
   }
 
+  // The finder sometimes cuts one line into words. Put neighbours of the same size and slant back together before reading.
+  function join(bs) {
+    for (let again = true; again;) {
+      again = false;
+      for (let i = 0; i < bs.length && !again; i++) for (let j = 0; j < bs.length; j++) {
+        const a = bs[i], b = bs[j]; if (i !== j && a.w > b.w * 1.5) { // a word that lies inside a longer line was found twice
+          const x = b.cx - a.cx, y = b.cy - a.cy; if (Math.abs(x * a.ux + y * a.uy) < (a.w - b.w) / 2 + b.h * .2 && Math.abs(-x * a.uy + y * a.ux) < a.h * .3 && b.h > a.h * .4) { bs.splice(j, 1); again = true; break; }
+        }
+        if (i === j || Math.min(a.h, b.h) < Math.max(a.h, b.h) * .62 || a.w < a.h * .3 || b.w < b.h * .3) continue;
+        const big = a.w > b.w ? a : b, dx = b.cx - a.cx, dy = b.cy - a.cy, u = dx * big.ux + dy * big.uy, v = -dx * big.uy + dy * big.ux, H = Math.max(a.h, b.h);
+        if (u < 0 || Math.abs(v) > H * .3 + u * .03 || u - (a.w + b.w) / 2 > H * .45) continue; // j is right after i on the same line
+        if (a.w > a.h * 2.5 && b.w > b.h * 2.5 && Math.abs(a.ux * b.uy - a.uy * b.ux) > .12) continue;
+        const D = Math.hypot(dx, dy) || 1, ux = dx / D, uy = dy / D, l = -a.w / 2, r = Math.max(a.w / 2, D + b.w / 2), m = (l + r) / 2;
+        bs.splice(Math.max(i, j), 1); bs.splice(Math.min(i, j), 1, { cx: a.cx + ux * m, cy: a.cy + uy * m, w: r - l, h: H * (1 + Math.min(.15, Math.abs(v) / H * .5)), ux, uy, score: Math.min(a.score, b.score) }); again = true; break;
+      }
+    }
+    return bs;
+  }
+
   function recInput(img, b) {
     const H = 48, W = Math.min(1600, Math.max(48, Math.ceil(b.w / b.h * H / 16) * 16)), n = H * W, t = new Float32Array(3 * n), px = [0, 0, 0];
     const cw = Math.min(W, b.w / b.h * H), vx = -b.uy, vy = b.ux;
@@ -103,6 +122,25 @@
       const k = y * W + x; for (let c = 0; c < 3; c++) t[c * n + k] = px[2 - c] / 127.5 - 1;
     }
     return { t, W, cw };
+  }
+
+  // The finder skips a single small letter beside big ones ("a DINOSAUR"). Look for one lone spot of ink just left of a line.
+  function loneLetter(img, l) {
+    const S = 64, k = l.h / S, N = Math.round(S * 1.25), G = new Float32Array(N * S), px = [0, 0, 0];
+    for (let y = 0; y < S; y++) for (let x = 0; x < N; x++) {
+      const u = -l.w / 2 + l.h * .12 - (N - x - .5) * k, v = (y + .5) * k - l.h / 2, X = l.cx + u * l.ux - v * l.uy, Y = l.cy + u * l.uy + v * l.ux;
+      if (X < 1 || Y < 1 || X > img.width - 2 || Y > img.height - 2) { G[y * N + x] = -1; continue; } sample(img, X, Y, px, 0); G[y * N + x] = px[0] * .3 + px[1] * .59 + px[2] * .11;
+    }
+    const paper = [...G].filter(v => v >= 0).sort((a, b) => a - b); if (paper.length < N * S * .3) return null; const bg = paper[paper.length * .6 | 0], ink = i => G[i] >= 0 && Math.abs(G[i] - bg) > 45;
+    const seen = new Uint8Array(N * S), found = [];
+    for (let i = 0; i < N * S; i++) {
+      if (seen[i] || !ink(i)) continue; const st = [i]; seen[i] = 1; let x0 = N, x1 = 0, y0 = S, y1 = 0, n = 0;
+      while (st.length) { const j = st.pop(), x = j % N, y = j / N | 0; n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + a, Y = y + b, q = Y * N + X; if (X >= 0 && Y >= 0 && X < N && Y < S && !seen[q] && ink(q)) { seen[q] = 1; st.push(q); } } }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1; if (x0 > 0 && y0 > 0 && x1 < N - 1 && y1 < S - 1 && h > S * .1 && h < S * .6 && w > h * .35 && w < h * 1.9 && n > w * h * .2) found.push({ x0, x1, y0, y1, w, h, n });
+    }
+    const b = found.sort((a, b) => b.n - a.n)[0]; if (!b) return null;
+    const u = -l.w / 2 + l.h * .12 - (N - (b.x0 + b.x1 + 1) / 2) * k, v = ((b.y0 + b.y1 + 1) / 2) * k - l.h / 2, h = b.h * k * 1.6;
+    return { cx: l.cx + u * l.ux - v * l.uy, cy: l.cy + u * l.uy + v * l.ux, w: b.w * k + h * .5, h, ux: l.ux, uy: l.uy, score: 1 };
   }
 
   function decode(p, T, C, dict) {
@@ -122,19 +160,22 @@
       async read(img, side = 960, onLine) {
         const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
-        const bs = boxes(pm, d), t2 = performance.now(), lines = [];
+        const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
         bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0; const chinese = [];
         for (const b of bs) {
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
+          if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
           if (pinyin >= 2 && chinese.some(c => above(b, c) && b.h < c.h * .7)) { skipped++; continue; }
           const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]];
           const [, T, C] = out.dims, ch = decode(out.data, T, C, dict); if (!ch.length) continue;
+          if (b.lone && !/^[aAI]$/.test(ch.map(c => c.c).join('').trim())) continue;
           const conf = ch.reduce((s, c) => s + c.p, 0) / ch.length;
           // position of each character along the line, 0..1
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
           const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) pinyin++;
-          lines.push(line); onLine && onLine(lines.length, bs.length);
+          lines.push(line); if (!b.lone && b.h > 50 && /^[A-Z]{2}/i.test(line.text)) { const one = loneLetter(img, b); if (one) bs.push({ ...one, lone: true }); }
+          onLine && onLine(lines.length, bs.length);
         }
         return { lines, skipped, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
       }
@@ -144,7 +185,7 @@
   // --- lines -> sentences ---
   const END = /[.!?。！？…]/, CLOSE = /["'”’」』）)]/;
   function sentences(lines, W, H) {
-    let L = lines.filter(l => l.conf > (l.text.length < 3 ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
+    let L = lines.filter(l => l.conf > (l.text.length < 3 && !/^[AaI]$/.test(l.text) ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
     const chinese = L.filter(l => isCJK(l.text)), before = L.length; L = L.filter(l => !isPinyin(l, chinese));
     // this page prints pinyin: also drop badly read bits of it
     if (L.length < before) L = L.filter(l => isCJK(l.text) || !(chinese.some(c => above(l, c) && l.h < c.h * .7) || (toned(l.text) && pinyinShare(l.text) > .8)));
@@ -164,20 +205,23 @@
     // group into blocks: same size, stacked closely, overlapping sideways
     const blocks = [];
     for (const l of L.sort((a, b) => a.ry - b.ry || a.rx - b.rx)) {
-      let best = null, bd = 1e9;
+      let best = null, bd = 1e9, mix = false; const near = new Set(); // blocks this line ties together
       for (const b of blocks) for (const m of b) {
-        const hh = Math.max(m.h, l.h), ratio = Math.min(m.h, l.h) / hh, dy = l.ry - m.ry, gapx = Math.abs(l.rx - m.rx) - (l.w + m.w) / 2;
+        const hh = Math.max(m.h, l.h), hl = Math.min(m.h, l.h), ratio = hl / hh, dy = l.ry - m.ry, gapx = Math.abs(l.rx - m.rx) - (l.w + m.w) / 2;
         const same = Math.abs(dy) < hh * .5 && gapx < hh * 1.2, below = dy >= hh * .5 && dy < hh * 1.9 && gapx < 0;
-        if (ratio > .6 && (same || below)) { const D = Math.abs(dy) + Math.max(0, gapx); if (D < bd) { bd = D; best = b; } }
+        // Titles mix sizes: "a DINOSAUR, and a SHARK". Small words beside a big one, or carrying on below it, belong to it.
+        const beside = ratio > .09 && Math.abs(dy) < hh * .5 && gapx < hh * .6 && gapx > -hl * 1.5, on = b.mixed || /[,，]\s*$/.test(m.text) || /^[a-z]/.test(l.text);
+        const under = ratio > .3 && dy > 0 && dy < (m.h + l.h) * .5 + hl * .7 && gapx < 0 && on && !/[。！？!?]\s*$/.test(m.text);
+        if (ratio > .6 ? same || below : beside || under) { const D = Math.abs(dy) + Math.max(0, gapx); if (D < bd) { bd = D; best = b; mix = ratio <= .6; } if (on || Math.abs(dy) < hh * .5) near.add(b); }
       }
-      best ? best.push(l) : blocks.push([l]);
+      if (best) { best.push(l); if (mix) best.mixed = true; for (const b of near) if (b !== best) { best.push(...b); if (b.mixed) best.mixed = true; blocks.splice(blocks.indexOf(b), 1); } } else blocks.push([l]);
     }
     const top = b => Math.min(...b.map(l => l.ry)), left = b => Math.min(...b.map(l => l.rx - l.w / 2));
     const mid = W * .5, spread = blocks.length > 1 && blocks.every(b => { const l = left(b), r = Math.max(...b.map(x => x.rx + x.w / 2)); return r < mid * 1.08 || l > mid * .92; });
     blocks.sort((a, b) => spread && (left(a) > mid * .92) !== (left(b) > mid * .92) ? left(a) - left(b) : top(a) - top(b));
     const out = [];
     for (const b of blocks) {
-      const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => Math.abs(r[0].ry - l.ry) < Math.max(r[0].h, l.h) * .5); r ? r.push(l) : rows.push([l]); }
+      const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => r.every(m => Math.abs(m.ry - l.ry) < Math.max(m.h, l.h) * .5 && Math.abs(m.rx - l.rx) > (m.w + l.w) / 2 - Math.min(m.h, l.h))); r ? r.push(l) : rows.push([l]); }
       let cur = null; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
       // two boxes of one line may overlap a little: give each letter there to one box only
       for (const r of rows) {
@@ -187,8 +231,11 @@
           p.chars = p.chars.filter(c => p.rx + (c.x - .5) * p.w <= cut); q.chars = q.chars.filter(c => q.rx + (c.x - .5) * q.w > cut);
         }
       }
-      for (const l of rows.flat().filter(l => l.chars.length)) {
-        const cs = l.chars; let from = 0;
+      const flat = rows.flat().filter(l => l.chars.length);
+      for (const [k, l] of flat.entries()) {
+        const cs = l.chars, more = flat[k + 1] && /^[a-z]/.test(flat[k + 1].chars[0].c); let from = 0;
+        if (b.mixed && flat[k + 1] && cs.length > 1 && cs[cs.length - 1].c === '.' && (l.text.match(/[A-Z]/g) || []).length > l.text.length * .5) cs[cs.length - 1].c = ','; // a title goes on over its lines
+        cs.forEach((c, i) => { if (/[!:|]/.test(c.c) && cs[i - 1] && cs[i + 1] && /[A-Z]/.test(cs[i - 1].c) && /[A-Z]/.test(cs[i + 1].c)) c.c = 'I'; }); // D!NOSAUR
         const add = (a, z) => {
           if (z <= a) return; let s = cs.slice(a, z).map(c => c.c).join('').trim(); if (!s) return;
           if (!cur) cur = { text: '', segs: [], p: [] };
@@ -202,7 +249,7 @@
           const word = cs.slice(from, i).map(c => c.c).join(''); if (cs[i].c === '.' && (/(^|\s)(Mr|Mrs|Ms|Dr|St)$/.test(word) || (cs[i + 1] && /[0-9a-z]/.test(cs[i + 1].c)))) continue;
           let j = i + 1; while (j < cs.length && (END.test(cs[j].c) || CLOSE.test(cs[j].c))) j++;
           const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
-          if (/^[a-z]/.test(rest)) continue; // “Boo!” said the owl.
+          if (/^[a-z]/.test(rest) || (!rest && more)) continue; // “Boo!” said the owl.
           flush();
         }
         add(from, cs.length);
@@ -211,7 +258,7 @@
     }
     return out.map((s, i) => {
       const zh = (s.text.match(/[\u3400-\u9fff]/g) || []).length, en = (s.text.match(/[A-Za-z]+/g) || []).length;
-      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length, segs: s.segs };
+      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length, segs: s.segs, cut: s.segs.some(g => [g.x0, g.x1].some(k => { const x = g.cx + (k - .5) * g.w * g.ux, y = g.cy + (k - .5) * g.w * g.uy; return x < W * .012 || x > W * .988 || y < H * .012 || y > H * .988; })) };
     });
   }
   function tidy(t, zh) {
@@ -244,7 +291,9 @@
     const out = now.map(s => {
       let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
       all += s.text.length; if (!best) return s; same += s.text.length; free.delete(best);
-      const grew = s.text.length / best.text.length, better = grew > 1.15 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .04 : .01));
+      const grew = s.text.length / best.text.length, better = s.cut !== best.cut ? best.cut : grew > 1.04 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .05 : .01)); // cut: part of it is outside the picture
+      const bare = t => t.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, ''), whole = bare(best.text); // the old text had run two sentences together
+      if (!better && grew < .87 && whole.includes(bare(s.text)) && now.some(o => o !== s && bare(o.text).length > 1 && whole.includes(bare(o.text)))) return s;
       if (!better || s.text === best.text) { best.segs = s.segs; best.conf = Math.max(best.conf, grew > .87 ? s.conf : 0); return best; } return s;
     });
     return same >= all * .4 ? out : null;

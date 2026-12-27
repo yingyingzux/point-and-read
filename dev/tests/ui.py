@@ -1,6 +1,6 @@
 import asyncio,sys
 from playwright.async_api import async_playwright
-V='/home/user/test/shakeb.mjpeg'
+V='/home/user/test/point2.mjpeg'
 async def one(p,name,w,h,cam=True):
     b=await p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--use-fake-device-for-media-stream','--use-file-for-fake-video-capture='+V,'--autoplay-policy=no-user-gesture-required','--use-gl=swiftshader','--enable-unsafe-swiftshader']+(['--use-fake-ui-for-media-stream'] if cam else ['--deny-permission-prompts']))
     c=await b.new_context(viewport={'width':w,'height':h},device_scale_factor=1,has_touch=True,permissions=['camera'] if cam else []);pg=await c.new_page();pg.on('pageerror',lambda e:print(name,'ERR',e))

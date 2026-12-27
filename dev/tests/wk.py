@@ -11,7 +11,7 @@ if sys.argv[2]=='sample':
     for q in ['en','zh']:
         js(f"page=null;document.querySelector('[data-page*=page-{q}]').click()");t=time.time()
         while time.time()-t<60:
-            time.sleep(1);st=js("return [document.getElementById('status').textContent,page&&page.sentences.map(s=>[s.text,!!s.audio,s.bad,s.audio&&s.audio.ms,s.audio&&s.audio.sec])]")
+            time.sleep(1);st=js("return [document.getElementById('status').textContent,page&&page.sentences.map(s=>[s.text,!!(s.parts&&soundOf(s,0)),s.bad])]")
             if st[1] and all(x[1] or x[2] for x in st[1]): break
         print(json.dumps(st,ensure_ascii=False))
     js("document.querySelector('#found button').click()");time.sleep(1)
