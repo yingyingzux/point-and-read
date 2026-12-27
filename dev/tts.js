@@ -128,6 +128,14 @@
     return o;
   }
 
+  // Slower speech without stammering: this voice repeats syllables when asked to speak slowly (轻轻地 -> 轻轻轻地).
+  // So it speaks at its own pace, and its sound picture (80 bands, over time) is stretched before it becomes sound.
+  function stretch(ort, mel, by) {
+    const [, B, L] = mel.dims, N = Math.round(L * by), a = mel.data, o = new Float32Array(B * N); if (N === L) return mel;
+    for (let t = 0; t < N; t++) { const p = Math.min(L - 1, t * (L - 1) / (N - 1)), i = Math.min(L - 2, p | 0), f = p - i; for (let b = 0; b < B; b++) o[b * N + t] = a[b * L + i] * (1 - f) + a[b * L + i + 1] * f; }
+    return new ort.Tensor('float32', o, [1, B, N]);
+  }
+
   // ---------- Engines ----------
   // env: {ort, load(name)->Promise<ArrayBuffer>, phonemize, PP, opts}
   const i64 = a => BigInt64Array.from(a, v => BigInt(v));
@@ -167,7 +175,7 @@
       rate: cfg.rate,
       async speak(text, lang, slow = 1) {
         const x = await ids(text, lang);
-        const { mel } = await am.run({ x: new ort.Tensor('int64', i64(x), [1, x.length]), x_length: new ort.Tensor('int64', i64([x.length]), [1]), noise_scale: new ort.Tensor('float32', [cfg.noise ?? 0.667], [1]), length_scale: new ort.Tensor('float32', [slow], [1]) });
+        const pace = cfg.pace || slow; let { mel } = await am.run({ x: new ort.Tensor('int64', i64(x), [1, x.length]), x_length: new ort.Tensor('int64', i64([x.length]), [1]), noise_scale: new ort.Tensor('float32', [cfg.noise ?? 0.667], [1]), length_scale: new ort.Tensor('float32', [pace], [1]) }); mel = stretch(ort, mel, slow / pace);
         const r = await voc.run({ mels: mel });
         return finish(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate);
       }
@@ -188,6 +196,22 @@
         const f = { input: new ort.Tensor('int64', i64(seq), [1, seq.length]), input_lengths: new ort.Tensor('int64', i64([seq.length]), [1]), scales: new ort.Tensor('float32', [cfg.noise ?? 0.5, slow, cfg.noiseW ?? 0.6], [3]) };
         if (m.inputNames.includes('sid')) f.sid = new ort.Tensor('int64', i64([cfg.sid || 0]), [1]);
         return finish((await m.run(f)).output.data, cfg.rate);
+      }
+    };
+  }
+
+  // Kitten nano: one storytelling voice. Its style row depends on the length of the text.
+  async function kitten(env, cfg) {
+    const { ort } = env, T = {};
+    for (const l of new TextDecoder().decode(await env.load(cfg.tokens)).split('\n')) { const i = l.lastIndexOf(' '), k = l.slice(0, i) || ' '; if (i >= 0 && l.length > i + 1 && !(k in T)) T[k] = +l.slice(i + 1); }
+    const style = new Float32Array(await env.load(cfg.style)), m = await ort.InferenceSession.create(await env.load(cfg.model), env.opts || {});
+    return {
+      rate: 24000,
+      async speak(text, lang, slow = 1) {
+        const ids = [0]; (await ipaChunks(text, env.phonemize)).forEach((c, i) => { if (i) ids.push(T[' ']); for (const ch of c.ipa + (c.punct || '')) if (ch in T) ids.push(T[ch]); }); ids.push(10, 0);
+        const at = Math.min(399, text.length) * 256;
+        const r = await m.run({ input_ids: new ort.Tensor('int64', i64(ids), [1, ids.length]), style: new ort.Tensor('float32', style.slice(at, at + 256), [1, 256]), speed: new ort.Tensor('float32', [cfg.speed / slow], [1]) });
+        return finish(r[m.outputNames[0]].data, 24000);
       }
     };
   }
@@ -218,5 +242,5 @@
     };
   }
 
-  root.TTS = { matcha, piper, supertonic, chineseUnits, sandhi, ipaChunks, finish };
+  root.TTS = { matcha, piper, kitten, supertonic, chineseUnits, sandhi, ipaChunks, finish };
 })(typeof self !== 'undefined' ? self : globalThis);

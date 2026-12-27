@@ -10,9 +10,9 @@ addEventListener('error', e => fail('page', e.message)); addEventListener('unhan
 const prefs = { read: 'both', pace: 'normal' }, PACE = { slow: 1.32, normal: 1.12, quick: 1 };
 try { Object.assign(prefs, JSON.parse(localStorage.getItem('point-and-read') || '{}')); } catch (e) { }
 if (!PACE[prefs.pace]) prefs.pace = 'normal'; if (!/^(both|zh|en)$/.test(prefs.read)) prefs.read = 'both';
-const voiceFor = lang => lang === 'zh' ? 'duo' : 'amy', wanted = lang => prefs.read === 'both' || prefs.read === lang, voicesNeeded = () => ['en', 'zh'].filter(wanted).map(voiceFor);
+const voiceFor = lang => lang === 'zh' ? 'duo' : 'kit', wanted = lang => prefs.read === 'both' || prefs.read === lang, voicesNeeded = () => ['en', 'zh'].filter(wanted).map(voiceFor);
 // Model files needed for these choices, as named in models/manifest.json
-const filesNeeded = () => ['det.ort', 'rec.onnx', 'dict.txt', ...(wanted('zh') ? ['duo.onnx', 'duo.txt', 'voc16.onnx'] : []), ...(wanted('en') ? ['amy.onnx', 'amy.txt'] : [])];
+const filesNeeded = () => ['det.ort', 'rec.onnx', 'dict.txt', ...(wanted('zh') ? ['duo.onnx', 'duo.txt', 'voc16.onnx'] : []), ...(wanted('en') ? ['kit.onnx', 'kit.txt', 'kit.bin'] : [])];
 
 // ---- workers ----
 let manifestP; const getManifest = () => manifestP = manifestP || fetch('models/manifest.json').then(r => { if (!r.ok) throw new Error('models list ' + r.status); return r.json(); }).catch(e => { manifestP = null; throw e; });
@@ -320,7 +320,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v7')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v8')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }

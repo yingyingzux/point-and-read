@@ -18,10 +18,17 @@ async function load(name) {
   }
   return out.buffer;
 }
+// Frees the space of files from older versions (only this app's own model files).
+async function tidy() {
+  try {
+    const cache = await caches.open('point-and-read-models-1'), now = new Set(Object.values(manifest).flatMap(m => m.parts.map(p => new URL(base + p, location.href).href))), mine = new URL(base + 'models/', location.href).href;
+    for (const q of await cache.keys()) if (q.url.startsWith(mine) && q.url.endsWith('.bin') && !now.has(q.url)) await cache.delete(q);
+  } catch (e) { }
+}
 const env = { load, opts, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
 const make = {
-  duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1 }),
-  amy: () => TTS.piper(env, { tokens: 'amy.txt', model: 'amy.onnx', rate: 22050 })
+  duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1, pace: 1.05, noise: 0 }),
+  kit: () => TTS.kitten(env, { tokens: 'kit.txt', model: 'kit.onnx', style: 'kit.bin', speed: 0.85 })
 };
 const SLOW = 1.12; // slightly slower than normal speech
 
@@ -30,6 +37,7 @@ const jobs = {
     base = m.base; manifest = m.manifest;
     threads = self.crossOriginIsolated ? Math.min(3, navigator.hardwareConcurrency || 1) : 1;
     ort.env.wasm.numThreads = threads; ort.env.wasm.wasmPaths = base + 'lib/'; ort.env.logLevel = 'error'; env.ort = ort;
+    tidy();
     return { threads };
   },
   async reader() { const t = performance.now(); reader = reader || await OCR.create({ ort, load, opts }); return { ms: performance.now() - t }; },
