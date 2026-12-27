@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Point and Read</title>
+<title>Point and Read 点读</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">
-<script>window.OFFLINE_FILES=["./", "ocr.js", "app.js", "watch.js", "worker.js", "tts.js", "track.js", "models/det_ort-0.bin", "models/hand_bin-0.bin", "models/duo_onnx-0.bin", "models/manifest.json", "models/amy_onnx-1.bin", "models/voc16_onnx-1.bin", "models/duo_txt-0.bin", "models/duo_onnx-1.bin", "models/dict_txt-0.bin", "models/amy_onnx-0.bin", "models/voc16_onnx-0.bin", "models/amy_txt-0.bin", "models/rec_onnx-0.bin", "lib/pinyin-pro.js", "lib/phonemizer.js", "lib/ort.wasm.min.js", "lib/ort-wasm-simd-threaded.wasm", "lib/mp/vision_bundle.mjs", "lib/mp/vision_wasm_internal.wasm", "lib/mp/vision_wasm_internal.js", "samples/page-en.jpg", "samples/zh2.mp3", "samples/zh0.mp3", "samples/en3.mp3", "samples/en2.mp3", "samples/en1.mp3", "samples/zh3.mp3", "samples/zh1.mp3", "samples/page-zh.jpg", "samples/en0.mp3", "icon.png", "app.webmanifest"];if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>
-<meta name="claude:search" content="A reading helper for a small child or a grandparent. One big button opens the camera over a picture book; pointing under a sentence reads it aloud in English or Chinese. The screen shows the camera picture and one large icon with a word or two. Voice samples, tools and test results open with a long press on the gear.">
+<script>window.OFFLINE_FILES=["./", "ocr.js", "app.js", "watch.js", "worker.js", "tts.js", "track.js", "models/det_ort-0.bin", "models/hand_bin-0.bin", "models/duo_onnx-0.bin", "models/manifest.json", "models/amy_onnx-1.bin", "models/voc16_onnx-1.bin", "models/duo_txt-0.bin", "models/duo_onnx-1.bin", "models/dict_txt-0.bin", "models/amy_onnx-0.bin", "models/voc16_onnx-0.bin", "models/amy_txt-0.bin", "models/rec_onnx-0.bin", "lib/pinyin-pro.js", "lib/phonemizer.js", "lib/ort.wasm.min.js", "lib/ort-wasm-simd-threaded.wasm", "lib/mp/vision_bundle.mjs", "lib/mp/vision_wasm_internal.wasm", "lib/mp/vision_wasm_internal.js", "samples/page-en.jpg", "samples/page-zh.jpg", "icon.png", "app.webmanifest"];if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>
+<meta name="claude:search" content="A reading helper for a small child or a grandparent. One big button opens the camera over a picture book; pointing under a sentence reads it aloud in English or Chinese. The screen shows the camera picture and one large icon with a word or two. Language, speed and other choices open with a long press on the gear.">
 <meta name="viewport" content="width=device-width, initial-scale=1,viewport-fit=cover">
 <link rel="icon" href="data:,">
 <style>
@@ -52,7 +52,7 @@ b.zh+span{display:block;font-size:.55em;font-weight:600;line-height:1.3}
 /* the grown-ups' page */
 #parents{position:fixed;inset:0;z-index:3;background:#fff;overflow:auto;-webkit-overflow-scrolling:touch}
 #parents section{padding:26px max(20px,calc((100vw - 1000px)/2))}
-#top{background:var(--sun)}#fast{background:var(--pale)}#send{background:var(--teal);color:#fff}#send button{color:var(--ink)}
+#top{background:var(--sun)}#keep{background:var(--pale)}summary{min-height:44px;font-weight:700;cursor:pointer;padding:10px 0}
 h1{font-size:34px;line-height:1.1;margin:0 0 14px}
 h2{font-size:26px;line-height:1.15;margin:0 0 6px}
 h3{font-size:19px;margin:18px 0 8px}
@@ -64,12 +64,6 @@ p{margin:0 0 14px;max-width:66ch}
 #found button{width:100%;text-align:left;border-color:transparent}
 #found small{display:block;padding:2px 18px;font-size:14px}
 button.on{background:var(--coral);border-color:var(--coral);color:#fff}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px 40px}
-.v{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;margin-bottom:10px}
-.v label{display:flex;gap:8px;align-items:center;min-height:48px;cursor:pointer}
-input[type=radio]{width:24px;height:24px;accent-color:var(--coral)}
-.cmp{padding-left:32px}
-#times{padding-left:22px;font-variant-numeric:tabular-nums}
 textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;border-radius:12px;border:0;padding:12px;color:var(--ink);background:#fff}
 @media(max-height:560px){#home{grid-template:minmax(0,1fr) auto/1fr 1fr}#art{grid-row:1/3}#cam{align-self:center}#mood,#sound{min-height:64px;font-size:30px}#mood svg,#sound svg{width:56px;height:56px}}
 @media(max-width:380px){#cam{font-size:38px;padding:16px 30px 16px 24px}#mood{font-size:36px}}
@@ -83,6 +77,7 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
 <symbol id="i-book" viewBox="0 0 24 24"><path d="M11.2 6.3C9.300 5 6.600 4.500 3 4.600a1 1 0 0 0-1 1v12.300a1 1 0 0 0 1 1c3.400-.1 6 .4 8.200 1.700zM12.800 6.300C14.700 5 17.400 4.500 21 4.600a1 1 0 0 1 1 1v12.300a1 1 0 0 1-1 1c-3.400-.1-6 .4-8.200 1.700z"/></symbol>
 <symbol id="i-near" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 4.200 12.600l4.900 4.900a1.300 1.300 0 0 0 1.900-1.900l-4.900-4.900A7 7 0 0 0 10 3zm0 2.400a4.600 4.600 0 1 1 0 9.200 4.600 4.600 0 0 1 0-9.200zM8.900 7v1.900H7v2.200h1.900V13h2.200v-1.900H13V8.900h-1.900V7z"/></symbol>
 <symbol id="i-cam" viewBox="0 0 24 24"><path fill="#fff" d="M9 4 7.300 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.300L15 4z"/><circle cx="12" cy="13" r="5" fill="#0c5c66"/><circle cx="12" cy="13" r="2.600" fill="#ffd640"/></symbol>
+<symbol id="i-net" viewBox="0 0 24 24"><path d="M12 18.200a1.900 1.900 0 1 1 0 3.800 1.900 1.900 0 0 1 0-3.800z"/><path d="M7.200 15.400a7 7 0 0 1 9.600 0M3.800 11.600a12 12 0 0 1 16.400 0" fill="none" stroke="#ffd640" stroke-width="2.600" stroke-linecap="round"/></symbol>
 <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.980 0-3.600-1.620-3.600-3.600s1.620-3.600 3.600-3.600 3.600 1.620 3.600 3.600-1.620 3.600-3.600 3.600z"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19" stroke="currentColor" stroke-width="3.600" stroke-linecap="round"/></symbol>
 <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#2b6b74" stroke-width="4"/><circle id="ring" cx="12" cy="12" r="9" fill="none" stroke="#ffd640" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="4 100" transform="rotate(-90 12 12)"/></symbol>
@@ -118,39 +113,28 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
 <section id="top">
   <h1 data-zh="给大人用">For grown-ups</h1>
   <div class="row"><button class="main" id="back" data-zh="回到点读">Back to reading</button></div>
-  <p id="offline" role="status" hidden></p>
-  <p id="status">The camera is off.</p>
-  <div class="row"><button id="again" data-zh="重新认这一页">Read this page again</button><button id="whole" data-zh="读整页">Read the whole page</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button><button data-page="samples/page-en.jpg" data-zh="试英文样页">Try sample page in English</button><button data-page="samples/page-zh.jpg">试试中文样页</button></div>
+  <h2 data-zh="读什么">What to read</h2>
+  <div class="row"><button data-pref="read:both" data-zh="中文和英文">Chinese and English</button><button data-pref="read:zh" data-zh="只读中文">Chinese only</button><button data-pref="read:en" data-zh="只读英文">English only</button></div>
+  <h2 data-zh="读多快">How fast</h2>
+  <div class="row"><button data-pref="pace:slow" data-zh="慢一点">Slower</button><button data-pref="pace:normal" data-zh="正常">Normal</button><button data-pref="pace:quick" data-zh="快一点">Faster</button></div>
+</section>
+<section>
+  <h2 data-zh="这一页">This page</h2>
+  <p id="status" data-zh="相机已关闭。">Camera is off.</p>
+  <div class="row"><button id="whole" data-zh="读整页">Read the whole page</button><button id="again" data-zh="重新认这一页">Look at the page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button></div>
   <ol id="found"></ol>
-    <div class="row" hidden><label>English <select id="ven"><option value="amy">Voice 2</option><option value="duo">Voice 3</option></select></label><label>中文 <select id="vzh"><option value="duo">Voice 3</option></select></label></div>
+  <h3 data-zh="没有书？用样页试试">No book here? Try a sample page</h3>
+  <div class="row"><button data-page="samples/page-zh.jpg">中文样页</button><button data-page="samples/page-en.jpg">English sample</button></div>
 </section>
-<section id="voice">
-  <h2 data-zh="选声音">Choose a voice</h2>
-  <p data-zh="点“播放”听一听，每种语言选一个最喜欢的。声音 1 到 3 可以现场朗读，最后一个太慢，只用来比较。">Tap Play, then mark the one you like best in each language. Voices 1 to 3 are small enough to read live. The last one is only for comparison: it is too large to answer quickly on this iPad.</p>
-  <div class="cols">
-    <div><h3>English</h3>
-      <div class="v"><label><input type="radio" name="pe" value="1">Voice 1, storybook reader</label><button data-sample="samples/en1.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pe" value="2">Voice 2, lower and calm</label><button data-sample="samples/en2.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pe" value="3">Voice 3, also speaks Chinese</label><button data-sample="samples/en3.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><span class="cmp">For comparison only, too slow</span><button data-sample="samples/en0.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pe" value="none">None is good enough</label></div>
-    </div>
-    <div><h3>中文</h3>
-      <div class="v"><label><input type="radio" name="pz" value="1">Voice 1, Chinese only</label><button data-sample="samples/zh1.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pz" value="2">Voice 2, Chinese only</label><button data-sample="samples/zh2.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pz" value="3">Voice 3, also speaks English</label><button data-sample="samples/zh3.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><span class="cmp">For comparison only, too slow</span><button data-sample="samples/zh0.mp3" data-zh="播放">Play</button></div>
-      <div class="v"><label><input type="radio" name="pz" value="none">None is good enough</label></div>
-    </div>
-  </div>
-  <h3>Compare with this iPad's built-in voices</h3>
-  <div class="row" id="built">No built-in voices found yet.</div>
-</section>
-<section id="send">
-  <h2 data-zh="把结果发给我">Send me the results</h2>
-  <p data-zh="点“复制结果”，再粘贴到聊天里。里面只有时间、你选的声音和读到的句子，没有照片。">Tap Copy, then paste into our chat. The box holds times, the voice you marked and the sentences it read. It holds no pictures.</p>
-  <div class="row"><button id="copy" data-zh="复制结果">Copy results</button><span id="copied" role="status"></span></div>
-  <textarea id="results" readonly aria-label="Test results"></textarea>
+<section id="keep">
+  <h2 data-zh="存在这台设备里">On this device</h2>
+  <p id="offline" role="status">…</p>
+  <p data-zh="相机画面和声音只在这台设备里用，不会上传，也不会保存。五分钟没人用，相机会自动关闭。">Camera pictures and sound are used only on this device. They are never uploaded or saved. The camera closes by itself after five minutes without use.</p>
+  <details><summary data-zh="有问题？">Something wrong?</summary>
+    <p data-zh="点“复制结果”，粘贴到聊天里。里面有速度、出错信息和认到的句子，没有照片。">Tap Copy results and paste them into the chat. They hold speeds, errors and the sentences it read, and no pictures.</p>
+    <div class="row"><button id="copy" data-zh="复制结果">Copy results</button><span id="copied" role="status"></span></div>
+    <textarea id="results" readonly aria-label="Results"></textarea>
+  </details>
 </section>
 </div>
 <script src="ocr.js"></script>

@@ -286,14 +286,29 @@
   }
   // A second reading of what may be the same page. Returns null for another page; otherwise the new places with, for each
   // sentence, the better of the two texts. Known sentences stay the same objects, so their finished speech is kept.
+  // Does the long text have every word of the short one, in order, plus a few more? Then the short one missed some.
+  function fuller(long, short) {
+    const words = t => t.toLowerCase().match(/[a-z0-9']+|[\u3400-\u9fff]/g) || [], L = words(long), S = words(short); let i = 0; for (const w of L) if (w === S[i]) i++;
+    return S.length > 1 && i === S.length && L.length > S.length && L.length - S.length <= 3;
+  }
+  // Two looks at the same sentence each miss different small words ("a", "the"). Take the first text and add the small words only the other one saw.
+  function blend(text, other) {
+    const A = text.split(' '), B = other.split(' '), k = t => t.toLowerCase().replace(/[^a-z0-9']/g, ''), n = A.length, m = B.length, T = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = k(A[i]) === k(B[j]) ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+    if (T[0][0] < Math.min(n, m) * .6) return text; const out = []; let i = 0, j = 0, onlyA = [], onlyB = [];
+    const flush = () => { out.push(...onlyA); if (!onlyA.length && onlyB.length <= 2 && onlyB.every(w => /^(a|an|and|the|i|of|to|in|is|it|on|at|my)$/i.test(w))) out.push(...onlyB); onlyA = []; onlyB = []; };
+    while (i < n || j < m) if (i < n && j < m && k(A[i]) === k(B[j])) { flush(); out.push(A[i]); i++; j++; } else if (j >= m || (i < n && T[i + 1][j] >= T[i][j + 1])) onlyA.push(A[i++]); else onlyB.push(B[j++]);
+    flush(); return out.join(' ');
+  }
   function merge(old, now) {
     const free = new Set(old); let same = 0, all = 0;
     const out = now.map(s => {
       let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
       all += s.text.length; if (!best) return s; same += s.text.length; free.delete(best);
-      const grew = s.text.length / best.text.length, better = s.cut !== best.cut ? best.cut : grew > 1.04 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .05 : .01)); // cut: part of it is outside the picture
+      const grew = s.text.length / best.text.length, better = s.cut !== best.cut ? best.cut : fuller(s.text, best.text) && s.conf > .8 || !fuller(best.text, s.text) && (grew > 1.04 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .05 : .01))); // cut: part of it is outside the picture
       const bare = t => t.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, ''), whole = bare(best.text); // the old text had run two sentences together
       if (!better && grew < .87 && whole.includes(bare(s.text)) && now.some(o => o !== s && bare(o.text).length > 1 && whole.includes(bare(o.text)))) return s;
+      if (s.lang === 'en' && best.lang === 'en' && !s.cut && !best.cut && s.conf > .8 && best.conf > .8) { const t = better ? blend(s.text, best.text) : blend(best.text, s.text); if (t !== (better ? s : best).text) return { ...s, text: t, conf: Math.max(s.conf, best.conf) }; }
       if (!better || s.text === best.text) { best.segs = s.segs; best.conf = Math.max(best.conf, grew > .87 ? s.conf : 0); return best; } return s;
     });
     return same >= all * .4 ? out : null;
@@ -304,5 +319,5 @@
     const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
   }
-  root.OCR = { alike, merge, pieces, isPinyin, create, sentences, hit };
+  root.OCR = { alike, blend, merge, pieces, isPinyin, create, sentences, hit };
 })(typeof self !== 'undefined' ? self : globalThis);

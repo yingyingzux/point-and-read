@@ -21,7 +21,6 @@ async function load(name) {
 const env = { load, opts, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
 const make = {
   duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1 }),
-  baker: () => TTS.matcha(env, { tokens: 'baker.txt', model: 'baker.onnx', vocoder: 'voc22.onnx', rate: 22050, sandhi: 1, blank: 1 }),
   amy: () => TTS.piper(env, { tokens: 'amy.txt', model: 'amy.onnx', rate: 22050 })
 };
 const SLOW = 1.12; // slightly slower than normal speech
@@ -41,7 +40,7 @@ const jobs = {
   },
   async voice(m) { const t = performance.now(); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t }; },
   async speak(m) {
-    const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, SLOW);
+    const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, m.slow || SLOW);
     return { pcm, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate };
   }
 };

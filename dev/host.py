@@ -7,19 +7,14 @@ for k in list(M):
         del M[k]
 json.dump(M,open(D+'models/manifest.json','w'))
 h=open(D+'index.html').read()
-h=h.replace('<option value="baker">Voice 2</option>','')
-h=re.sub(r'    <h3>Voice used here</h3>\n    <div class="row">','    <div class="row" hidden>',h)
-h=re.sub(r'<section id="fast">.*?</section>\n','',h,flags=re.S).replace('Point and Read: iPad test','Point and Read').replace('Point and Read iPad test','Point and Read')
 files=['./']+[os.path.relpath(os.path.join(d,f),D) for d,_,fs in os.walk(D) for f in fs]+['sw.js','icon.png','app.webmanifest'];files=[f for f in files if f not in('index.html','sw.js','lib/ort-wasm-simd.wasm')]
 big=[p for k in M if k!='hand.bin' for p in M[k]['parts']];small=[f for f in files if f not in big]
 h=h.replace('</title>','</title>\n<link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">\n<script>window.OFFLINE_FILES='+json.dumps(files)+';if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").then(()=>navigator.serviceWorker.ready).then(()=>{if(!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);setTimeout(()=>location.reload(),300)}}).catch(()=>{})</script>',1)
-h=h.replace("speed').onclick","speed').onclick")
 open(D+'index.html','w').write(h)
-a=open(D+'app.js').read();a=a.replace("$('speed').onclick","if ($('speed')) $('speed').onclick");open(D+'app.js','w').write(a)
 json.dump({'name':'Point and Read 点读','short_name':'点读','start_url':'./','display':'standalone','background_color':'#ffd640','theme_color':'#ffd640','icons':[{'src':'icon.png','sizes':'512x512','type':'image/png'}]},open(D+'app.webmanifest','w'),ensure_ascii=False)
 open(D+'_headers','w').write('/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n')
 open(D+'sw.js','w').write('''// Saves the app on the device so it opens without internet, and lets it use several processor cores.
-const NAME = 'point-and-read-v6', SMALL = '''+json.dumps(small)+''';
+const NAME = 'point-and-read-v7', SMALL = '''+json.dumps(small)+''';
 const key = u => new URL(u, self.registration.scope).pathname;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(NAME).then(async c => { for (const f of SMALL) { const r = await fetch(f, { cache: 'no-cache' }); if (r.ok) await c.put(key(f), r); } })); });
 self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (/^point-and-read-v/.test(k) && k !== NAME) await caches.delete(k); await self.clients.claim(); })()));
