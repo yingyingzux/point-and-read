@@ -38,7 +38,8 @@
     '地上': 'dì shàng', '睡觉': 'shuì jiào', '觉得': 'jué de', '还给': 'huán gěi', '种子': 'zhǒng zi', '种树': 'zhòng shù', '种花': 'zhòng huā', '种下': 'zhòng xià',
     '快乐': 'kuài lè', '音乐': 'yīn yuè', '一行': 'yì háng', '银行': 'yín háng', '数一数': 'shǔ yi shǔ', '数星星': 'shǔ xīng xīng', '数数': 'shǔ shù',
     '头发': 'tóu fa', '发现': 'fā xiàn', '重新': 'chóng xīn', '好奇': 'hào qí', '爱好': 'ài hào', '教我': 'jiāo wǒ', '教你': 'jiāo nǐ',
-    '倒水': 'dào shuǐ', '摔倒': 'shuāi dǎo', '空地': 'kòng dì', '着急': 'zháo jí', '睡着了': 'shuì zháo le', '睡不着': 'shuì bù zháo', '得赶快': 'děi gǎn kuài'
+    '倒水': 'dào shuǐ', '摔倒': 'shuāi dǎo', '空地': 'kòng dì', '着急': 'zháo jí', '睡着了': 'shuì zháo le', '睡不着': 'shuì bù zháo', '得赶快': 'děi gǎn kuài',
+    '背着': 'bēi zhe', '背起': 'bēi qǐ', '背包': 'bēi bāo', '盛饭': 'chéng fàn', '盛汤': 'chéng tāng', '呕吐': 'ǒu tù', '扎辫子': 'zā biàn zi', '扎头发': 'zā tóu fa', '切开': 'qiē kāi', '切成': 'qiē chéng', '切菜': 'qiē cài', '切蛋糕': 'qiē dàn gāo', '切水果': 'qiē shuǐ guǒ', '天哪': 'tiān na', '朋友': 'péng you', '月亮': 'yuè liang', '星星': 'xīng xing', '一步一步': 'yí bù yí bù'
   };
   function pinyinTokens(text, PP) {
     if (!PP.__ready) { PP.customPinyin && PP.customPinyin(CUSTOM); PP.__ready = 1; }
@@ -51,14 +52,20 @@
     const next = (text.match(new RegExp(prev.ch + '地(.)')) || [])[1];
     return !!next && /[\u3400-\u9fff]/.test(next) && !PLACE_AFTER.includes(next);
   }
+  // 得: "de" after a verb (跑得快), "děi" when somebody must do something (我得走了), "dé" when getting something (得到).
+  function getDe(text, at) {
+    const a = text[at - 1] || '', b = text[at + 1] || ''; if (/[到了意奖分胜救出知第病]/.test(b) || /[获取赢舍难觉记值显懂免晓认]/.test(a) || !/[\u3400-\u9fff]/.test(b)) return null;
+    if (!a || /[我你他她它们咱您就也还都可总又才妈爸爷奶哥姐弟妹]/.test(a)) return /[\u3400-\u9fff]/.test(a) ? 'dei3' : null; return 'de5';
+  }
   // [{py:'zhang3'} | {punct:','}]
   function chineseUnits(text, PP) {
     text = text.replace(/\d+/g, numberToChinese);
     const map = { '，': ',', '、': ',', '；': ';', '：': ',', '。': '.', '？': '?', '！': '!', '…': '.', '—': ',', ',': ',', '.': '.', '?': '?', '!': '!' };
-    const out = [];
+    const out = []; let at = 0;
     for (const u of pinyinTokens(text, PP)) {
+      const here = text.indexOf(u.origin, at); if (here >= 0) at = here + u.origin.length;
       if (u.isZh) {
-        let py = (u.origin === '地' && adverbDi(text, u, out)) ? 'de5' : u.pinyin.replace(/ü/g, 'v').replace(/0$/, '5'); if (!/\d$/.test(py)) py += '5';
+        let py = (u.origin === '地' && adverbDi(text, u, out)) ? 'de5' : u.pinyin.replace(/ü/g, 'v').replace(/0$/, '5'); if (!/\d$/.test(py)) py += '5'; if (u.origin === '得' && here >= 0) py = getDe(text, here) || py;
         out.push({ py, ch: u.origin });
       }
       else if (map[u.origin] && out.length && !out[out.length - 1].punct) out.push({ punct: map[u.origin] });
