@@ -16,7 +16,7 @@ Built with PP-OCRv5 and MediaPipe (Apache 2.0), ONNX Runtime Web and pinyin-pro 
 | Voice | Source | Licence |
 |---|---|---|
 | Chinese 中文 | [matcha_tts_zh_en_20251010](https://modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010) by dengcunqin on ModelScope, with its Vocos vocoder, downloaded through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache 2.0. The author's page says the weights are free for commercial use |
-| English 英文 | [Kitten TTS](https://github.com/KittenML/KittenTTS) by KittenML | Apache 2.0 |
+| English 英文 | [Kitten TTS Nano 0.8](https://huggingface.co/KittenML/kitten-tts-nano-0.8-fp32) by KittenML | Apache 2.0 |
 
 The voice models were converted to smaller files for the web. Neither page says whose recordings the voices were trained on.
 
