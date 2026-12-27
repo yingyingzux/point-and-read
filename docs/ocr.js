@@ -186,11 +186,38 @@
       else if (/[，,]/.test(c.c) && HAN.test(a) && c.alt.reduce((n, [d, p]) => n + (/[.．。]/.test(d) ? p : 0), 0) > .06) c.c = '。';
       if (HAN.test(c.c) && c.alt.length && !hasPair(a, c.c) && !hasPair(c.c, b)) { const d = c.alt.filter(([d]) => HAN.test(d) && (hasPair(a, d) || hasPair(d, b))).sort((x, y) => y[1] - x[1])[0]; if (d) c.c = d[0]; }
     });
+    // "stirch" -> "stitch": not a word? Then take the reader's second guess for one letter, if that makes a common one.
+    if (known('the')) for (let i = 0, j; i < ch.length; i = j + 1) {
+      for (j = i; j < ch.length && /^[A-Za-z]$/.test(ch[j].c); j++); const n = j - i; if (n < 3 || /['’]/.test((ch[j] || {}).c || '') || /['’]/.test((ch[i - 1] || {}).c || '')) continue;
+      const w = ch.slice(i, j).map(c => c.c).join(''); if (w !== w.toLowerCase() || known(w) || Object.prototype.hasOwnProperty.call(root.WORDS.en, w)) continue; let best = null, bp = .01;
+      for (let k = 0; k < n; k++) for (const [d, p] of ch[i + k].alt || []) if (p > bp && /^[a-z]$/.test(d) && real.has(w.slice(0, k) + d + w.slice(k + 1))) { bp = p; best = [i + k, d]; }
+      if (best) ch[best[0]].c = best[1];
+    }
     return ch;
   }
   // "litle" -> "little": two equal letters side by side are easily read as one
   const respell = t => root.WORDS ? t.replace(/[A-Za-z]+(?![A-Za-z]|['’])/g, (w, i) => { const k = w.toLowerCase(), g = Object.prototype.hasOwnProperty.call(root.WORDS.en, k) && root.WORDS.en[k]; if (!g || /['’]/.test(t[i - 1] || '') || (w !== k && k.length < 4)) return w; // "Ben" is a name, not "been"
     return w === w.toUpperCase() && w.length > 1 ? g.toUpperCase() : w[0] !== k[0] ? g[0].toUpperCase() + g.slice(1) : g; }) : t;
+
+  // "ofrags" -> "of rags", "Igo" -> "I go": a narrow space is easily missed. Only words that do not exist are split,
+  // and only when a small everyday word is stuck to a common one.
+  let real = null, rare = null; const SMALL = /^(a|i|of|to|the|and|in|on|is|it|at|my|he|she|we|me|her|his|was|for|with|that|you|so|up|as|by|but|had|all|out)$/;
+  const NAMES = /^(ivan|ian|ida|ike|ira|isa|igor|imani|inez|ingrid|isaac|isabel|isabella|toby|shea|asha|anda)$/;
+  const unpack = s => { const o = new Set(); let p = ''; for (const m of s.matchAll(/([A-Z])([a-z]*)/g)) o.add(p = p.slice(0, m[1].charCodeAt(0) - 65) + m[2]); return o; };
+  function unglue(w, deep = 0) {
+    const k = w.toLowerCase(); if (real.has(k) || rare.has(k) || NAMES.test(k)) return w; if (w[0] === 'I' && k.length > 3 && real.has(k.slice(1)) && !SMALL.test(k.slice(1))) return 'I ' + w.slice(1); let best = null, bs = 0;
+    for (let i = 1; i < w.length; i++) {
+      const a = k.slice(0, i), b = k.slice(i), okA = SMALL.test(a) && (a !== 'i' || w[0] === 'I'), okB = SMALL.test(b) && b !== 'i'; if (!okA && !okB) continue;
+      if ((a.length === 1 && !okA) || (b.length === 1 && !okB)) continue; let l = w.slice(0, i), r = w.slice(i);
+      if (!real.has(a) && !okA || !real.has(b) && !okB) { if (deep || w.length < 7) continue; if (okA && !real.has(b)) { const t = unglue(r, 1); if (t === r) continue; r = t; } else { const t = unglue(l, 1); if (t === l) continue; l = t; } }
+      const v = Math.max(okA ? a.length : 0, okB ? b.length : 0) + (l.includes(' ') || r.includes(' ') ? 0 : 5); if (v > bs) { bs = v; best = l + ' ' + r; }
+    }
+    return best || w;
+  }
+  function known(w) { if (!root.WORDS || !root.WORDS.real) return false; if (!real) { real = unpack(root.WORDS.real); rare = unpack(root.WORDS.rare); } return real.has(w) || rare.has(w); }
+  // How much of an English text is not words at all? Blurred print gives "coar ol many coiors", often with full confidence.
+  function odd(t) { if (!known('the')) return 0; const w = (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 2), bad = w.filter(x => !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length; return bad > 1 ? bad / w.length : 0; }
+  const spaced = t => { if (!known('the')) return t; return t.replace(/([a-z]in['’])(?=[a-z]{2})/g, '$1 ').replace(/[A-Za-z]{3,}(?!['’A-Za-z])/g, (w, i) => /['’]/.test(t[i - 1] || '') || /[A-Z]/.test(w.slice(1)) || (/^[A-Z]/.test(w) && w[0] !== 'I' && !/^(To|In|On|At|And|But|For|With|As|So|Of)(the|my|his|her|a|in|on|it|he|she|you|we)$/.test(w)) ? w : unglue(w)); };
 
   async function create({ ort, load, opts }) {
     const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
@@ -237,8 +264,8 @@
       l.chars = l.chars.filter((c, i) => keep[i]); l.text = l.chars.map(c => c.c).join('');
     }
     L = L.filter(l => l.chars.length);
-    // page numbers: digits alone on the highest or lowest line
-    if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5))); }
+    // page numbers: digits alone on the highest or lowest line. But "SPEED LIMIT 25" is a sign.
+    if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5) && !L.some(o => o !== l && l.h > o.h * .85 && Math.hypot(o.cx - l.cx, o.cy - l.cy) < l.h * 2.2 && /[A-Z]{3}/.test(o.text)))); }
     if (!L.length) return [];
     // straighten with the common tilt, then sort into rows
     const ang = L.map(l => Math.atan2(l.uy, l.ux)).sort((a, b) => a - b)[L.length >> 1], ca = Math.cos(-ang), sa = Math.sin(-ang);
@@ -301,13 +328,13 @@
     }
     return out.map((s, i) => {
       const zh = (s.text.match(/[\u3400-\u9fff]/g) || []).length, en = (s.text.match(/[A-Za-z]+/g) || []).length;
-      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length, segs: s.segs, cut: s.segs.some(g => [g.x0, g.x1].some(k => { const x = g.cx + (k - .5) * g.w * g.ux, y = g.cy + (k - .5) * g.w * g.uy; return x < W * .012 || x > W * .988 || y < H * .012 || y > H * .988; })) };
+      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length - (zh >= en && zh ? 0 : odd(tidy(s.text, false)) * .6), segs: s.segs, cut: s.segs.some(g => [g.x0, g.x1].some(k => { const x = g.cx + (k - .5) * g.w * g.ux, y = g.cy + (k - .5) * g.w * g.uy; return x < W * .012 || x > W * .988 || y < H * .012 || y > H * .988; })) };
     });
   }
   function tidy(t, zh) {
     t = t.replace(/\s+/g, ' ').trim();
     if (zh) return t.replace(/免子/g, '兔子').replace(/([，。])\1+/g, '$1').replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
-    return respell(t).replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
+    return spaced(respell(t)).replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
   }
 
   // Which sentence is a point under (or on)? x,y in image pixels.
@@ -357,7 +384,13 @@
     return same >= all * .4 ? out : null;
   }
   // Long sentences are spoken in pieces, so the voice can start before the whole sentence is ready.
-  function pieces(text, lang) {
+  // soon: the voice is wanted now, so a long English sentence is also cut where a reader could take a breath.
+  function pieces(text, lang, soon) {
+    if (soon && lang === 'en') {
+      const all = pieces(text, lang), w = all[0].split(' '), JOIN = /^(and|but|that|when|while|who|because|so|if|as|until|where|then)$/i, PREP = /^(of|to|in|on|at|with|for|from|into|under|over)$/i; let at = 0, best = 9; if (w.length < 8) return all;
+      for (let i = 3; i <= w.length - 3; i++) { const v = Math.abs(i - 5) - (JOIN.test(w[i]) ? 4 : PREP.test(w[i]) && !PREP.test(w[i - 1]) && !/^(a|an|and|the|was|is|are|were)$/i.test(w[i - 1]) ? 2 : -9); if (v < best) { best = v; at = i; } }
+      return at ? [w.slice(0, at).join(' '), w.slice(at).join(' '), ...all.slice(1)] : all;
+    }
     const size = t => lang === 'zh' ? (t.match(/[\u3400-\u9fff]/g) || []).length : (t.match(/[A-Za-z']+/g) || []).length, min = lang === 'zh' ? 5 : 4;
     const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;

@@ -84,7 +84,7 @@ function pointing(L, asp) {
 }
 // A hand reaching over the page, not just a thumb at its edge
 const over = L => L.filter(p => p.x > .15 && p.x < .85 && p.y > .1 && p.y < .85).length > 10;
-let plain = false; // the last try with only the hand found nothing: look at the whole picture next
+let quiet = 0, plain = false; // the last try with only the hand found nothing: look at the whole picture next
 function finger(img, only) {
   const zoom = !plain && only, whole = img; if (zoom) img = zoom.img;
   const t = Math.max(last + 1, performance.now()); last = t; const t0 = performance.now(), r = hand.detectForVideo(img, t); times.push(performance.now() - t0); if (times.length > 40) times.shift();
@@ -98,8 +98,8 @@ const jobs = {
   init(m) { base = m.base; if (inWorker && typeof OffscreenCanvas === 'undefined') return { cannot: true }; startHand().catch(e => m.onFail ? m.onFail(e) : postMessage({ cannot: String(e && e.message || e) })); return {}; },
   // pic: the picture. full: also hand back every pixel and remember this moment, for reading. fresh: forget the old page.
   look(m) {
-    const { pic, flip } = m, W = pic.width, H = pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
-    const img = pixels('small', pic, w, h, flip), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null; cur.img = small;
+    const t0 = performance.now(), { pic, flip } = m, W = m.W || pic.width, H = m.H || pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
+    const img = pixels('small', pic, w, h, flip), t1 = performance.now(), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null; cur.img = small;
     if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; if (m.fresh) { ref = cur; M = I3; next = null; } else next = { ref: cur, M: I3 }; }
     pic.close && pic.close();
     out.move = prev && prev[0].w === cur[0].w ? TRACK.shift(TRACK.align(prev, cur, I3).H) : 1; prev = cur;
@@ -107,8 +107,10 @@ const jobs = {
       const a = TRACK.align(ref, cur, M), same = a.score > .5 && m.boxes && m.boxes.length ? TRACK.same(ref, cur, a.H, m.boxes, W, H) : 1; if (a.score > .5) M = a.H; out.track = { H: a.H, score: a.score, seen: a.seen, same };
       if (next) { const b = TRACK.align(next.ref, cur, next.M); if (b.score > .5) next.M = b.H; }
     }
-    if (hand && !m.full) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there; out.hand = finger(img, there); settle(); }
-    out.full = full; return out;
+    const t2 = performance.now(); if (hand && !m.full) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there;
+      // Nothing lies on the page: no need to search for a hand every time.
+      if (t && t.score > .7 && !there && !m.handThere && quiet++ % 6) { tip = null; out.hand = { seen: false, tip: null }; } else { if (there) quiet = 0; out.hand = finger(img, there); settle(); } }
+    out.ms = [t1 - t0, t2 - t1, performance.now() - t2]; out.full = full; return out;
   },
   adopt() { if (next) { ref = next.ref; M = next.M; next = null; } return { H: M }; },
   forget() { ref = next = prev = tip = null; M = I3; return {}; },

@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 7, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 8, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -47,7 +47,7 @@ function audio() {
   if (unlocked || unlocking || playing) return; unlocking = true; out.src = wavUrl(bell, 24000); // she hears it, so everyone knows the sound works
   out.play().then(() => { unlocked = true; $('sound').hidden = true; }).catch(e => { log.device.unlock = e.name; }).then(() => { unlocking = false; });
 }
-function stopVoice() { turn++; if (playing) { playing = null; out.pause(); } }
+function stopVoice() { turn++; making = false; if (playing) { playing = null; out.pause(); } }
 function play(pcm, rate, onend) {
   if (playing) out.pause(); const me = playing = {}; out.src = wavUrl(pcm, rate); out.volume = 1;
   out.onended = () => { if (playing === me) { playing = null; onend && onend(); } };
@@ -76,7 +76,7 @@ function mood(m) {
   const e = $('mood'); if (e.dataset.is === m) return; e.dataset.is = m; const [icon, zh, en] = MOODS[m];
   e.querySelector('use').setAttribute('href', '#i-' + icon); e.querySelector('.zh').textContent = zh; e.querySelector('.zh + span').textContent = en;
 }
-const restMood = () => mood(!readerOk ? 'wait' : lost || !page ? 'book' : page.sentences.length ? 'point' : 'near');
+const restMood = () => mood(active && making ? 'wait' : !readerOk ? 'wait' : lost || !page ? 'book' : page.sentences.length ? 'point' : 'near');
 function show(play) { $('home').hidden = play; $('play').hidden = !play; $('parents').hidden = true; $('nocam').hidden = true; }
 // Grown-ups' page: press and hold the gear for a second, so a small hand does not open it by accident.
 {
@@ -99,7 +99,7 @@ function draw() {
   const fit = Math.min(f.clientWidth / W, f.clientHeight / H), cw = Math.round(W * fit), ch = Math.round(H * fit), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(cw * dpr), h = Math.round(ch * dpr);
   $('pic').style.width = cw + 'px'; $('pic').style.height = ch + 'px'; if (view.width !== w || view.height !== h) { view.width = w; view.height = h; } else vx.clearRect(0, 0, w, h);
   video.style.visibility = src === video ? '' : 'hidden'; video.style.transform = flip ? 'rotate(180deg)' : ''; if (src !== video) grab(vx, w, h); const k = w / W;
-  if (page && !lost) for (const s of page.sentences) {
+  if (page && !lost && !(badAt && performance.now() - badAt > 150)) for (const s of page.sentences) {
     vx.fillStyle = s === active ? 'rgba(255,214,64,.42)' : 'rgba(255,255,255,.12)'; vx.strokeStyle = s === active ? '#ffb300' : 'rgba(0,120,140,.55)'; vx.lineWidth = s === active ? 6 : 2;
     for (const g of s.segs) { vx.beginPath(); segPoly(g).forEach(([a, b], i) => { const [x, y] = TRACK.map(M, a, b, W, H); vx[i ? 'lineTo' : 'moveTo'](x * k, y * k); }); vx.closePath(); vx.fill(); vx.stroke(); }
   }
@@ -110,9 +110,12 @@ addEventListener('resize', () => { dirty = true; });
 // ---- reading a page ----
 // Hands the live picture to the watcher and returns what it sees.
 async function snap(more = {}) {
-  const pic = await createImageBitmap(src), boxes = page ? page.sentences.flatMap(s => s.segs).slice(0, 14).map(({ cx, cy, w, h, ux, uy }) => ({ cx, cy, w, h, ux, uy })) : [];
-  return watchW.call('look', { pic, flip, boxes, ...more }, [pic]);
+  const t0 = performance.now(), [W, H] = size(), k = 640 / Math.max(W, H);
+  // Only reading needs the whole picture. Following the page needs a small one, and copying the big one is what made phones slow.
+  const pic = more.full || k >= 1 ? await createImageBitmap(src) : await createImageBitmap(src, { resizeWidth: Math.round(W * k / 16) * 16, resizeHeight: Math.round(H * k / 16) * 16, resizeQuality: 'medium' }), t1 = performance.now(), boxes = page ? page.sentences.flatMap(s => s.segs).slice(0, 14).map(({ cx, cy, w, h, ux, uy }) => ({ cx, cy, w, h, ux, uy })) : [];
+  const r = await watchW.call('look', { pic, W, H, flip, boxes, handThere: !page || page.handThere, ...more }, [pic]); spent.push([t1 - t0, r.ms[0], r.ms[1], r.ms[2], performance.now() - t0]); if (spent.length > 40) spent.shift(); return r;
 }
+const spent = []; // milliseconds per look: copy the picture, shrink it, follow the page, find the finger, all together
 const sounds = new Map(); // speech already made, by voice and text
 async function readPage(since, quiet, handThere, uncovered) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
@@ -124,7 +127,7 @@ async function readPage(since, quiet, handThere, uncovered) {
     const old = page; let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
     if (quiet) {
       const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1);
-      if (!m && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < 4) { old.at = performance.now() - 500; return; } // a blurred look: keep what we know
+      if (!m && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
       const letters = l => l.reduce((n, s) => n + s.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0);
       // Something lay on the page the first time and is gone now: if there is as much text as before, trust the new look.
       if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
@@ -142,12 +145,14 @@ async function readPage(since, quiet, handThere, uncovered) {
   } catch (e) { if (e.message !== 'stopped') say(fail('reading', e)); } finally { busy = false; }
 }
 // Prepare the voice before the finger arrives: first the beginning of every sentence, then the rest.
-let want = null, preparing = false;
+let want = null, preparing = false, making = false; // making: someone is waiting for this voice
 const loaded = {}, needVoice = name => loaded[name] = loaded[name] || voiceW.call('voice', { name }).catch(e => { loaded[name] = null; throw e; });
 const key = (lang, text) => voiceFor(lang) + '|' + prefs.pace + '|' + text, soundOf = (s, i) => sounds.get(key(s.lang, s.parts[i]));
 function nextPart() {
   if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang);
-  const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && page.sentences.includes(want) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
+  if (making && lost && active !== want) return null;
+  const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
+  if (lost) return null; // the page is being turned: do not spend time on the old one
   for (const s of page.sentences) if (!s.bad && !soundOf(s, 0)) return [s, 0];
   for (const s of page.sentences) { const i = s.bad ? -1 : first(s); if (i >= 0) return [s, i]; } return null;
 }
@@ -159,19 +164,22 @@ async function prepare(p) {
   }
   preparing = false; if (made && log.reads.length) { log.reads[log.reads.length - 1].allVoicesSec = +((performance.now() - t0) / 1000).toFixed(1); report(); }
 }
+const SIGNS = { blvd: 'Boulevard', rd: 'Road', ave: 'Avenue', ln: 'Lane', hwy: 'Highway', pkwy: 'Parkway', xing: 'crossing', ped: 'pedestrian' }; // short words on street signs
+let nowMaking = null; log.make = []; // letters, seconds of speech, seconds of work
 async function synth(text, lang) {
   const name = voiceFor(lang), id = key(lang, text), slow = PACE[prefs.pace]; if (sounds.has(id)) return sounds.get(id); await needVoice(name);
-  let t = text; if (lang === 'en') { t = t.replace(/[A-Za-z]{2,}/g, w => (w.match(/[A-Z]/g) || []).length > 1 ? w.toLowerCase() : w); if (!/[.!?,;:]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
-  const a = await voiceW.call('speak', { name, text: t, lang, slow }); sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
+  let t = text; if (lang === 'en') { t = t.replace(/[A-Za-z]{2,}/g, w => (w.match(/[A-Z]/g) || []).length > 1 ? w.toLowerCase() : w); t = t.replace(/\b(blvd|rd|ave|ln|hwy|pkwy|xing|ped)\b\.?/gi, w => SIGNS[w.toLowerCase().replace('.', '')]).replace(/([a-z]) dr\b\.?$/i, '$1 Drive'); if (!/[.!?,;:]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
+  nowMaking = id; const a = await voiceW.call('speak', { name, text: t, lang, slow }).finally(() => { nowMaking = null; }); log.make.push([t.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2)]); if (log.make.length > 12) log.make.shift(); sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
 }
 // restAt = when the finger stopped moving (or the tap)
 let turn = 0;
 async function speak(s, restAt, how, onend) {
-  stopVoice(); const my = ++turn; active = s; want = s; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0), parts = s.parts;
-  mood('talk'); if (!prepared) say('Preparing the voice…');
+  stopVoice(); const my = ++turn; active = s; want = s; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
+  if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = OCR.pieces(s.text, s.lang, true); const parts = s.parts;
+  making = !prepared; mood(prepared ? 'talk' : 'wait'); if (!prepared) say('Preparing the voice…');
   for (let i = 0; i < parts.length; i++) {
     while (!soundOf(s, i)) { if (s.bad || my !== turn) return; const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
-    if (my !== turn) return; if (!i) say('Reading aloud: ' + s.text);
+    if (my !== turn) return; if (!i) { making = false; mood('talk'); say('Reading aloud: ' + s.text); }
     const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); if (!await play(a.pcm, a.rate, ended)) return;
     if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
     await end; if (my !== turn) return;
@@ -215,12 +223,15 @@ function watchHere(why) {
 }
 let rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, crisp = [], badAt = 0, watched = [];
 // Saves battery: looks less often when nothing has moved for a while, and closes the camera when nobody has used it for five minutes.
-let usedAt = 0; const used = () => { usedAt = performance.now(); }, IDLE = 20e3, OFF = 300e3;
+let lookedAt = 0, usedAt = 0; const used = () => { usedAt = performance.now(); }, IDLE = 20e3, OFF = 300e3;
+let watchedAt = performance.now();
 async function watch() {
   for (; ;) {
     const idle = performance.now() - usedAt; if (src === video && idle > OFF && $('parents').hidden) { log.autoOff = (log.autoOff || 0) + 1; $('stop').onclick(); }
-    await sleep(busy ? 90 : idle > IDLE ? 180 : 25); if (!src || !size()[0] || document.hidden || !$('parents').hidden) { await sleep(150); continue; }
-    try { const from = src, t = performance.now(), r = await snap(); if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.looksPerSec = +(1000 / (watched.sort((a, b) => a - b)[20] + 25)).toFixed(1); watched = []; report(); } }
+    // Look only as often as needed, to keep the phone cool: often while a hand is there or the page moves, seldom when all is quiet.
+    const hand = performance.now() - handAt < 900, gap = busy ? 200 : making ? 200 : idle > IDLE ? 450 : hand ? 90 : playing ? 250 : page && !lost && calm > 6 ? 200 : 100;
+    await sleep(Math.max(15, gap - (performance.now() - lookedAt))); lookedAt = performance.now(); if (!src || !size()[0] || document.hidden || !$('parents').hidden) { await sleep(150); continue; }
+    try { const from = src, t = performance.now(), r = await snap(); if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.lookMs = spent.length ? spent[0].map((_, i) => Math.round(spent.map(x => x[i]).sort((a, b) => a - b)[spent.length >> 1])) : null; log.speed.looksPerSec = +(40e3 / (performance.now() - watchedAt)).toFixed(1); watchedAt = performance.now(); watched = []; report(); } }
     catch (e) { if (e.message !== 'stopped') { fail('watching', e); await sleep(1000); } }
   }
 }
@@ -232,15 +243,15 @@ function digest(r) {
   const noHand = now - handAt > 700;
   // 2. is the picture steady and sharp?
   calm = r.move < .012 ? calm + 1 : 0; crisp.push([now, r.crisp]); crisp = crisp.filter(x => now - x[0] < 1500);
-  const clear = sharp = src !== video || (crisp.length > 3 && r.crisp >= .8 * Math.max(...crisp.map(x => x[1])));
+  const clear = sharp = src !== video || (crisp.length > 2 && r.crisp >= .8 * Math.max(...crisp.map(x => x[1])));
   // 3. no page yet: read as soon as it is fairly steady, and after 1.2 s in any case
   if (!page && !busy && src === video && readerOk) {
     if (!seekAt) seekAt = now; if (clear && (calm >= 2 || now - seekAt > 450) || now - seekAt > 1200) { const t = seekAt; seekAt = 0; readPage(t, false, !noHand); } return;
   }
   if (!r.track || !page) return;
   // 4. follow the page
-  const a = r.track, good = a.score > .5 && ((!noHand && !lost) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
-  if (good) { M = a.H; badAt = 0; lost = false; } else { if (!badAt) badAt = now; if (now - badAt > 300) lost = true; }
+  const a = r.track, good = a.score > .5 && ((!noHand && !lost && a.same > .3) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
+  if (good) { M = a.H; badAt = 0; if (lost) { lost = false; prepare(page); } } else { if (!badAt) badAt = now; if (now - badAt > 300) lost = true; }
   if (!playing && !busy && now > sayUntil) restMood();
   if (src === video && !busy) {
     // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
@@ -278,7 +289,7 @@ async function saved() {
 }
 let lock = null;
 async function openCamera() {
-  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } });
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 24, max: 30 } } });
   video.srcObject = stream; await video.play(); src = video; page = null; seekAt = 0; dirty = true; used(); log.device.camera = video.videoWidth + 'x' + video.videoHeight; if (readerOk) restMood(); report();
   try { lock = await navigator.wakeLock.request('screen'); } catch (e) { }
 }
@@ -320,7 +331,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v8')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v9')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }
@@ -335,5 +346,9 @@ function report() {
   log.device.browser = (navigator.userAgent.match(/Version\/[\d.]+|Chrome\/[\d.]+/) || [''])[0]; log.device.screen = screen.width + 'x' + screen.height;
   $('results').value = JSON.stringify({ ...log, prefs, reads: log.reads.slice(-6), voices: log.voices.slice(-12), errors: log.errors.slice(-6) }, null, 1);
 }
-$('copy').onclick = async () => { report(); try { await navigator.clipboard.writeText($('results').value); $('copied').textContent = ZH ? '已复制，粘贴到聊天里就行。' : 'Copied. Paste it into the chat.'; } catch (e) { $('results').focus(); $('results').select(); $('copied').textContent = 'Press Copy above the selected text.'; } };
+// Where a problem goes: a message to whoever shared the app, or a public note on GitHub.
+$('copy').onclick = async () => { report(); try { await navigator.clipboard.writeText($('results').value); $('copied').textContent = ZH ? '已复制。' : 'Copied.'; } catch (e) { $('results').focus(); $('results').select(); $('copied').textContent = ZH ? '按住上面的字，选“拷贝”。' : 'Press the text and choose Copy.'; } };
+if (navigator.share) $('send').onclick = async () => { report(); try { await navigator.share({ title: ZH ? '点读的问题' : 'A problem with Point and Read', text: (ZH ? '点读出了问题：\n\n' : 'Point and Read had a problem:\n\n') + $('results').value }); } catch (e) { } }; else $('send').hidden = true;
+// GitHub is public, so the sentences that were read are left out there.
+$('github').onclick = () => { const { device, speed, make, errors, prefs: p, voices } = { ...log, prefs }; $('github').href = 'https://github.com/yingyingzux/point-and-read/issues/new?title=' + encodeURIComponent(ZH ? '点读的问题：' : 'Problem: ') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是速度和出错信息）\n' : 'What happened?\n\n\n(Speeds and errors)\n') + '```\n' + JSON.stringify({ version: VERSION, device, speed, make, errors: errors.slice(-6), prefs: p, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]) }) + '\n```'); };
 requestAnimationFrame(draw); report();
