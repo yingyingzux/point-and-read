@@ -8,5 +8,5 @@ async def m():
         await g.evaluate("document.querySelector('[data-page*=page-zh]').click()");await g.wait_for_function('log.reads.length',timeout=60000)
         await g.evaluate("$('parents').hidden=false;$('trouble').open=true;$('trouble').scrollIntoView();addEventListener('click',e=>{if(e.target.closest('a')){window.went=e.target.closest('a').href;e.preventDefault()}})")
         await g.tap('#send');h=await g.evaluate('went');print(len(h),unquote(h)[:700]);await g.tap('#github');h=await g.evaluate('went');print(len(h),'小熊' in unquote(h),unquote(h)[:120]);await g.screenshot(path='/tmp/tr.png');await b.close()
-        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome');g=await b.new_page();await g.goto('http://127.0.0.1:8804/');print('computer: message button hidden',await g.evaluate("$('bysms').hidden"));await b.close()
+        b=await p.chromium.launch(executable_path='/usr/bin/google-chrome');g=await b.new_page();await g.goto('http://127.0.0.1:8804/');print('computer: email link',await g.evaluate("$('send').click===undefined?'':$('send').getAttribute('href')"));await b.close()
 asyncio.run(m())

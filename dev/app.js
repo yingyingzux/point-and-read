@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 9, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 10, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -331,7 +331,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v10')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v11')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }
@@ -348,11 +348,10 @@ function report() {
 }
 // Where a problem goes: a message to whoever shared the app, or a public note on GitHub.
 $('copy').onclick = async () => { report(); try { await navigator.clipboard.writeText($('results').value); $('copied').textContent = ZH ? '已复制。' : 'Copied.'; } catch (e) { $('results').focus(); $('results').select(); $('copied').textContent = ZH ? '按住上面的字，选“拷贝”。' : 'Press the text and choose Copy.'; } };
-// The facts that help to find a fault, short enough for a text message or a web address.
+// The facts that help to find a fault, short enough for an email link or a web address.
 const facts = more => JSON.stringify({ version: VERSION, device: log.device, speed: log.speed, make: log.make, errors: log.errors.slice(-6), prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
-// A plain link that opens Messages with the text filled in. Only phones and tablets have that.
-$('bysms').hidden = !(/iPhone|iPad|Android/.test(navigator.userAgent) || navigator.maxTouchPoints > 1);
-$('send').onclick = () => { const text = log.reads.slice(-3).map(r => r.text.join(' / ').slice(0, 120)); $('send').href = 'sms:?&body=' + encodeURIComponent((ZH ? '点读出了问题：\n\n\n（下面是记录，请一起发出）\n' : 'Point and Read had a problem:\n\n\n(Please keep the record below)\n') + facts({ text })); };
+// An email to the maker, whoever passed the app on. A plain link, so it works on every phone and computer.
+$('send').onclick = () => { const text = log.reads.slice(-3).map(r => r.text.join(' / ').slice(0, 120)); $('send').href = 'mailto:hi@yingyingz.com?subject=' + encodeURIComponent(ZH ? '点读的问题' : 'A problem with Point and Read') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是记录，请一起发出）\n' : 'What happened?\n\n\n(Please keep the record below)\n') + facts({ text })); };
 // GitHub is public, so the sentences that were read are left out there.
 $('github').onclick = () => { $('github').href = 'https://github.com/yingyingzux/point-and-read/issues/new?title=' + encodeURIComponent(ZH ? '点读的问题：' : 'Problem: ') + '&body=' + encodeURIComponent((ZH ? '发生了什么？\n\n\n（下面是速度和出错信息）\n' : 'What happened?\n\n\n(Speeds and errors)\n') + '```\n' + facts() + '\n```'); };
 requestAnimationFrame(draw); report();
