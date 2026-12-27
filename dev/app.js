@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 11, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 12, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -273,15 +273,15 @@ function point(p, W, H, now) {
 }
 
 // ---- starting ----
-let readerOk = false, booting = null;
+let readerOk = false, booting = null, stuck = false;
 function boot() {
   return booting = booting || (async () => {
-    const t = performance.now(); readerOk = false; await getManifest(); log.speed.fromCache = await saved();
+    const t = performance.now(); readerOk = stuck = false; await getManifest(); log.speed.fromCache = await saved();
     readerW = makeWorker(progress); voiceW = makeWorker(progress); if (!watchW) { watchW = makeWorker(null, 'watch.js'); watchW.ready.then(r => { if (r.cannot) watchHere('no off-screen drawing'); }).catch(e => fail('watching', e)); watch(); }
     const voices = Promise.all(voicesNeeded().map(needVoice)); voices.catch(() => { });
     await readerW.call('reader'); readerOk = true; if (src) { say('Hold the page still…'); restMood(); } log.speed.readerLoadSec = +((performance.now() - t) / 1000).toFixed(1);
-    await voices; log.speed.voiceLoadSec = +((performance.now() - t) / 1000).toFixed(1); report(); for (const l of ['zh', 'en']) if (wanted(l)) await synth(SORRY[l], l);
-  })().catch(e => { booting = null; for (const w of [readerW, voiceW]) if (w) w.end(); readerW = voiceW = null; readerOk = false; for (const k in loaded) delete loaded[k]; say(fail('loading', e)); mood('net'); throw e; });
+    log.device.memory = (await Promise.all([readerW, voiceW].map(w => w.call('memory')))).map(m => [m.mb, m.room, m.threads]); await voices; log.speed.voiceLoadSec = +((performance.now() - t) / 1000).toFixed(1); report(); for (const l of ['zh', 'en']) if (wanted(l)) await synth(SORRY[l], l);
+  })().catch(e => { booting = null; for (const w of [readerW, voiceW]) if (w) w.end(); readerW = voiceW = null; readerOk = false; for (const k in loaded) delete loaded[k]; say(fail('loading', e)); stuck = true; mood(navigator.onLine === false || /download|fetch|network|load failed|models list/i.test(e && e.message) ? 'net' : 'again'); throw e; });
 }
 // Are all needed files already on this device?
 async function saved() {
@@ -298,7 +298,7 @@ $('cam').onclick = async () => {
   try { await openCamera(); } catch (e) { fail('camera', (e.name || '') + ' ' + (e.message || '')); say('The camera did not open here (' + (e.name || e) + '). Tap “Allow” if asked, then try again. The sample pages still work.'); $('cam').disabled = false; show(false); $('nocam').hidden = false; report(); return; }
   $('cam').disabled = false; boot().catch(() => { });
 };
-$('mood').onclick = () => { if ($('mood').dataset.is === 'net') { mood('wait'); boot().then(() => restMood()).catch(() => { }); } };
+$('mood').onclick = () => { if (stuck) { mood('wait'); boot().then(() => restMood()).catch(() => { }); } };
 // Coming back to the page after another app: iPhone and iPad may have stopped the camera.
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) return stopVoice(); if (!stream || src !== video) return; used();
@@ -331,7 +331,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v12')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v13')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }

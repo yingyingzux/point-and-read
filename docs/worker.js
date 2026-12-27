@@ -1,5 +1,18 @@
 // Runs the heavy work off the screen thread. One copy reads text, another speaks.
 'use strict';
+// The library asks for up to 4 GB of shared memory at once. Safari sets all of that aside, and an iPad with 4 GB refuses.
+// So ask here for what the work needs, then for less. If even that is refused, work with one core and ordinary memory.
+let heap = null, room = 0;
+const Memory = WebAssembly.Memory;
+WebAssembly.Memory = function (d) { return d.shared && heap ? heap : heap = new Memory(d); };
+WebAssembly.Memory.prototype = Memory.prototype;
+async function makeRoom(sizes) {
+  if (heap || threads < 2) return;
+  for (const mb of sizes) try { heap = new Memory({ initial: 256, maximum: mb * 16, shared: true }); room = mb; return; } catch (e) { }
+  threads = ort.env.wasm.numThreads = 1;
+  // This core file is not part of the normal download, so keep it for use without internet.
+  try { const url = base + 'lib/ort-wasm-simd.wasm'; for (const k of await caches.keys()) if (/^point-and-read-v/.test(k)) { const c = await caches.open(k), p = new URL(url).pathname; if (!await c.match(p)) { const r = await fetch(url); if (r.ok) await c.put(p, r); } } } catch (e) { }
+}
 importScripts('lib/ort.wasm.min.js', 'lib/words.js', 'ocr.js', 'tts.js');
 let base, manifest, threads = 1, opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 const engines = {}; let reader = null;
@@ -25,31 +38,34 @@ async function tidy() {
     for (const q of await cache.keys()) if (q.url.startsWith(mine) && q.url.endsWith('.bin') && !now.has(q.url)) await cache.delete(q);
   } catch (e) { }
 }
-const env = { load, opts, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
+// Voices keep one copy of their numbers instead of two: half the memory, same speed and sound.
+const env = { load, opts: { ...opts, extra: { session: { disable_prepacking: '1' } } }, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
 const make = {
   duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1, pace: 1.05, noise: 0 }),
   kit: () => TTS.kitten(env, { tokens: 'kit.txt', model: 'kit.onnx', style: 'kit.bin', speed: 0.85 })
 };
 const SLOW = 1.12; // slightly slower than normal speech
 
+const memory = () => ({ mb: heap ? Math.round(heap.buffer.byteLength / 1048576) : 0, room, threads });
 const jobs = {
   init(m) {
-    base = m.base; manifest = m.manifest;
+    base = m.base; manifest = m.manifest; 
     threads = self.crossOriginIsolated ? Math.min(3, navigator.hardwareConcurrency || 1) : 1;
     ort.env.wasm.numThreads = threads; ort.env.wasm.wasmPaths = base + 'lib/'; ort.env.logLevel = 'error'; env.ort = ort;
     tidy();
     return { threads };
   },
-  async reader() { const t = performance.now(); reader = reader || await OCR.create({ ort, load, opts }); return { ms: performance.now() - t }; },
+  memory,
+  async reader() { const t = performance.now(); await makeRoom([384, 256]); reader = reader || await OCR.create({ ort, load, opts }); return { ms: performance.now() - t, ...memory() }; },
   async read(m) {
     const img = { data: new Uint8ClampedArray(m.buf), width: m.width, height: m.height };
     const r = await reader.read(img, m.side || 960);
-    return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms };
+    return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
   },
-  async voice(m) { const t = performance.now(); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t }; },
+  async voice(m) { const t = performance.now(); await makeRoom([768, 512]); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t, ...memory() }; },
   async speak(m) {
     const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, m.slow || SLOW);
-    return { pcm, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate };
+    return { pcm, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate, ...memory() };
   }
 };
 let chain = Promise.resolve();
