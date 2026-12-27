@@ -14,7 +14,7 @@ open(D+'index.html','w').write(h)
 json.dump({'name':'Point and Read 点读','short_name':'点读','start_url':'./','display':'standalone','background_color':'#ffd640','theme_color':'#ffd640','icons':[{'src':'icon.png','sizes':'512x512','type':'image/png'}]},open(D+'app.webmanifest','w'),ensure_ascii=False)
 open(D+'_headers','w').write('/*\n  Cross-Origin-Opener-Policy: same-origin\n  Cross-Origin-Embedder-Policy: require-corp\n  Cross-Origin-Resource-Policy: same-origin\n')
 open(D+'sw.js','w').write('''// Saves the app on the device so it opens without internet, and lets it use several processor cores.
-const NAME = 'point-and-read-v9', SMALL = '''+json.dumps(small)+''';
+const NAME = 'point-and-read-v10', SMALL = '''+json.dumps(small)+''';
 const key = u => new URL(u, self.registration.scope).pathname;
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(NAME).then(async c => { for (const f of SMALL) { const r = await fetch(f, { cache: 'no-cache' }); if (r.ok) await c.put(key(f), r); } })); });
 self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (/^point-and-read-v/.test(k) && k !== NAME) await caches.delete(k); await self.clients.claim(); })()));
