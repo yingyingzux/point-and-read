@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 19, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 20, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -185,8 +185,8 @@ function draw(now = performance.now()) {
 function paintPicture() { const c = $('still'), x = c.getContext('2d'); if (c.width !== view.width || c.height !== view.height || c.of !== src || c.flip !== flip) { c.width = view.width; c.height = view.height; c.of = src; c.flip = flip; grab(x, c.width, c.height); } }
 // Edge to edge. Where the picture leaves enough room beside or below it the words stand there, otherwise the picture gives up a strip at the bottom, so nothing ever lies on the book.
 function fitPicture(W, H, f) {
-  const fw = f.clientWidth, fh = f.clientHeight, full = Math.min(fw / W, fh / H), strip = fh - H * full < 150 && fw - W * full < 240, fit = strip ? Math.min(full, (fh - 92) / H) : full, cw = Math.round(W * fit), ch = Math.round(H * fit), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(cw * dpr), h = Math.round(ch * dpr), room = strip ? 'strip' : fh - ch >= 150 ? 'below' : 'side';
-  const play = $('play'); if (play.dataset.room !== room) play.dataset.room = room; play.classList.toggle('tall', room === 'below' && fh - ch >= 300); play.style.setProperty('--w', cw + 'px'); play.style.setProperty('--h', ch + 'px');
+  const fw = f.clientWidth, fh = f.clientHeight, full = Math.min(fw / W, fh / H), snug = (fh - 200) / H, slim = fw < 600 && fh > fw && snug < full && snug > full * .84, strip = !slim && fh - H * full < 150 && fw - W * full < 240, fit = strip ? Math.min(full, (fh - 92) / H) : slim ? snug : full, cw = Math.round(W * fit), ch = Math.round(H * fit), dpr = Math.min(2, devicePixelRatio || 1), w = Math.round(cw * dpr), h = Math.round(ch * dpr), room = strip ? 'strip' : fh - ch >= 150 ? 'below' : 'side';
+  const play = $('play'); if (play.dataset.room !== room) play.dataset.room = room; play.classList.toggle('tall', room === 'below' && fh - ch >= 198); play.classList.toggle('snug', room === 'below' && fh - ch < 300); play.style.setProperty('--w', cw + 'px'); play.style.setProperty('--h', ch + 'px');
   if (view.width !== w || view.height !== h) for (const c of [view, top2]) { c.width = w; c.height = h; }
   $('still').hidden = src === video; video.style.visibility = src === video ? '' : 'hidden'; video.style.transform = flip ? 'rotate(180deg)' : '';
 }
@@ -253,6 +253,11 @@ function nextPart() {
   if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang);
   if (making && lost && active !== want) return null;
   const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
+  // The whole page is being read: have the next two sentences ready, or every full stop becomes a long silence. Nothing else is made meanwhile.
+  if (onward && want === active) {
+    const k = page.sentences.findIndex(s => s === want || OCR.alike(s.text, want.text) > .55), next = k < 0 ? [] : page.sentences.slice(k + 1).filter(s => !s.bad).slice(0, 2);
+    for (const s of next) { if (effort(s.lang) > .8 && !soundOf(s, 0) && !s.short) { s.short = true; s.parts = OCR.pieces(s.text, s.lang, true); } const i = first(s); if (i >= 0) return [s, i]; } return null;
+  }
   if (lost) return null; // the page is being turned: do not spend time on the old one
   if (rest && page.sentences.includes(rest.s) && !rest.s.bad && !soundOf(rest.s, 0)) return [rest.s, 0]; // the finger is there already
   // Making voices is the hottest work, so only beginnings are made ahead; the rest of a sentence is made while its beginning is heard.
@@ -277,10 +282,10 @@ async function synth(text, lang) {
   nowMaking = id; let late; const a = await Promise.race([voiceW.call('speak', { name, text: t, lang, slow }), new Promise((_, no) => { late = setTimeout(() => { const e = new Error('the voice stopped answering'); broke(e, 'voice'); no(e); }, 30e3); })]).finally(() => { nowMaking = null; clearTimeout(late); }); work.voice += a.ms; log.make.push([t.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2), lang]); if (log.make.length > 12) log.make.shift(); sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
 }
 // restAt = when the finger stopped moving (or the tap)
-let turn = 0;
+let turn = 0, onward = false;
 async function speak(s, restAt, how, onend) {
   if (stuck) return mood(stuck);
-  stopVoice(); const my = ++turn; active = s; want = s; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
+  stopVoice(); const my = ++turn; active = s; want = s; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
   if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = OCR.pieces(s.text, s.lang, true); const parts = s.parts;
   making = !prepared; mood(prepared ? 'talk' : 'wait'); if (!prepared) say('Preparing the voice…');
   prepare(page); // the parts still missing are made while the first is heard
@@ -447,9 +452,9 @@ for (const b of document.querySelectorAll('[data-page]')) b.onclick = async () =
 };
 // Read every sentence in order, until something else is chosen.
 $('whole').onclick = () => {
-  audio(); grown(false); const p = page; if (!p || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let last = null, i = -1;
+  audio(); grown(false); const p = page; if (!p || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let last = null; const heard = [];
   // The same page may be read again meanwhile, with new objects for the same sentences: go on after the one just heard.
-  const next = () => { const all = page && page.book === p.book ? page.sentences : []; if (last) { const k = all.findIndex(o => o === last || OCR.alike(o.text, last.text) > .55); if (k >= 0) i = k; } i++; while (all[i] && all[i].bad) i++; if (all[i]) { last = all[i]; speak(last, performance.now(), 'page', next); } else hush(); };
+  const next = () => { const all = page && page.book === p.book ? page.sentences : []; let i = -1; if (last) { i = all.findIndex(o => o === last || OCR.alike(o.text, last.text) > .55); if (i < 0) all.forEach((o, n) => { if (heard.some(t => OCR.alike(o.text, t) > .55)) i = n; }); } i++; while (all[i] && all[i].bad) i++; if (all[i]) { last = all[i]; heard.push(last.text); speak(last, performance.now(), 'page', next); } else hush(); };
   next();
 };
 $('again').onclick = () => { audio(); grown(false); if (src && !busy) { lastHit = null; readPage(performance.now()); } };
@@ -468,7 +473,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v20')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v21')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; $('size').hidden = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     if ($('home').hidden === false) { $('size').hidden = false; $('size').textContent = ZH ? '第一次要下载 ' + await megabytes() + ' MB，请连 Wi-Fi' : 'First time: ' + await megabytes() + ' MB, please use Wi-Fi'; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');

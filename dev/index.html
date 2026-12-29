@@ -36,6 +36,8 @@ b.zh{display:block;font-size:1em;line-height:1.1}
 #play{--y:0px;--b:calc(var(--y) + var(--h,100%))}
 /* a tall phone has room to keep the round buttons off the book */
 #play.tall{--y:calc(max(14px,env(safe-area-inset-top,0px)) + 72px)}#play.tall #pic{border-radius:30px;margin-top:var(--y)}
+/* a phone with the bars of Safari: the same, in less room */
+#play.tall.snug{--y:calc(max(6px,env(safe-area-inset-top,0px)) + 64px)}.tall.snug #stop,.tall.snug~#gear{top:max(6px,env(safe-area-inset-top,0px));width:54px;height:54px;padding:9px}#play.tall.snug .say{font-size:42px;gap:18px}#play.tall.snug .say svg{width:80px;height:80px}
 #pic{position:relative;overflow:hidden;width:var(--w,100%);height:var(--h,100%);background:#062f36;isolation:isolate;touch-action:manipulation}
 #play[data-room=below]:not(.tall) #pic{border-radius:0 0 30px 30px}[data-room=side] #pic{border-radius:0 30px 30px 0}
 #pic>*{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
