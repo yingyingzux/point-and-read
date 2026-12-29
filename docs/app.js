@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 13, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 14, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -121,15 +121,15 @@ const spent = []; // milliseconds per look: copy the picture, shrink it, follow 
 const sounds = new Map(); // speech already made, by voice and text
 async function readPage(since, quiet, handThere, uncovered) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
-  if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); }
+  if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); } else if (lost && !playing && !making) mood('look');
   try {
     const { full: buf, W, H } = await snap({ full: true, fresh: !quiet }); if (my !== gen) return; if (!quiet) { M = STILL; lost = false; } dirty = true;
     const r = await readerW.call('read', { buf, width: W, height: H }, [buf]), ready = performance.now() - since; work.read += r.ms.total;
     if (my !== gen) return;
     const old = page, was = old && old.sentences.map(s => s.text).join(); let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
     if (quiet) {
-      const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1);
-      if (!m && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
+      const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1), other = !m && found.some(s => s.conf > .92 && s.text.replace(/[^A-Za-z\u3400-\u9fff]/g, '').length > (s.lang === 'zh' ? 5 : 12)); // one long sentence read clearly, and not from the old page: it is a new page
+      if (!m && !other && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
       const letters = l => l.reduce((n, s) => n + s.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0);
       // Something lay on the page the first time and is gone now: if there is as much text as before, trust the new look.
       if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
@@ -262,13 +262,13 @@ function digest(r) {
   }
   if (!r.track || !page) return;
   // 4. follow the page
-  const a = r.track, good = a.score > .5 && ((!noHand && !lost && a.same > .3) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
+  const a = r.track, good = a.score > .5 && ((!noHand && !lost && a.same > .45) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
   if (good) { M = a.H; if (badAt) dirty = true; badAt = 0; if (lost) { lost = false; prepare(page); } } else { if (!badAt) badAt = now; dirty = true; if (now - badAt > 300) lost = true; }
   if (moved(drawn.M, M, W, H)) dirty = true;
   if (!playing && !busy && now > sayUntil) restMood();
   if (src === video && !busy) {
     // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
-    if (badAt && now - badAt > (noHand ? 350 : 900) && now - page.at > 700 && (clear || now - badAt > 1500)) return void readPage(now, true, !noHand);
+    if (badAt && now - badAt > (noHand ? 350 : 900) && now - page.at > 700 && (clear || now - badAt > 900)) return void readPage(now, true, !noHand);
     // A hand that was there when the page was read has left: what it hid can be read now.
     if (!r.covered || !noHand || !calm) changedAt = now; else if (good && clear && !playing && page.looks < 6 && now - changedAt > 700) return void readPage(now, true, false, true);
     // 5. read again quietly when a hand was covering the page, or new parts came into view
@@ -345,7 +345,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v14')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v15')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }

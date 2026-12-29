@@ -166,7 +166,17 @@
     return { cx: l.cx + u * l.ux - v * l.uy, cy: l.cy + u * l.uy + v * l.ux, w: b.w * k + h * .5, h, ux: l.ux, uy: l.uy, score: 1 };
   }
 
-  function decode(p, T, C, dict) {
+  function decode(p, T, C, dict) { return stops(plainDecode(p, T, C, dict), p, C, dict); }
+  // A small, pale full stop is easily missed. A wide gap between two characters where the reader half saw one? Then it is there.
+  function stops(ch, p, C, dict) {
+    const han = c => c && /[\u3400-\u9fff]/.test(c.c), gaps = []; for (let i = 1; i < ch.length; i++) if (han(ch[i - 1]) && han(ch[i])) gaps.push(ch[i].t - ch[i - 1].t); if (gaps.length < 4) return ch;
+    const usual = gaps.sort((a, b) => a - b)[gaps.length >> 1], marks = '。，！？'.split('').map(c => [c, dict.indexOf(c)]).filter(m => m[1] > 0), out = [];
+    ch.forEach((c, i) => {
+      const a = ch[i - 1]; if (han(a) && han(c) && c.t - a.t > usual * 1.5) { let best = null, bp = .01, at = 0; for (let t = a.t + 1; t < c.t; t++) for (const [m, k] of marks) if (p[t * C + k] > bp) { bp = p[t * C + k]; best = m; at = t; } if (best) out.push({ c: best, p: .8, t: at, alt: [] }); }
+      out.push(c);
+    }); return out;
+  }
+  function plainDecode(p, T, C, dict) {
     const chars = []; let last = 0;
     for (let t = 0; t < T; t++) {
       let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
@@ -223,22 +233,43 @@
     const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
     const det = await ort.InferenceSession.create(new Uint8Array(await load('det.ort')), opts);
     const rec = await ort.InferenceSession.create(new Uint8Array(await load('rec.onnx')), opts);
+    async function readBox(img, b) {
+      const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]], [, T, C] = out.dims; return { r, T, ch: mend(decode(out.data, T, C, dict)) };
+    }
+    const mean = ch => ch.reduce((s, c) => s + c.p, 0) / (ch.length || 1), worth = ch => ch.reduce((s, c) => s + (HAN.test(c.c) ? c.p - .5 : c.p < .5 || /[a-z]/i.test(c.c) ? -.2 : 0), 0); // sure characters count, unsure ones count against
     return {
       async read(img, side = 960, onLine) {
         const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
         const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
-        bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0; const chinese = [];
+        bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0, usualK = 0; const chinese = [];
         for (let b of bs) {
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
           if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
           if (pinyin >= 2 && chinese.some(c => above(b, c) && b.h < c.h * .7)) { skipped++; continue; }
-          if (!b.lone) b = unbend(pm, d, b);
-          const r = recInput(img, b), out = (await rec.run({ [rec.inputNames[0]]: new ort.Tensor('float32', r.t, [1, 3, 48, r.W]) }))[rec.outputNames[0]];
-          const [, T, C] = out.dims, ch = mend(decode(out.data, T, C, dict)); if (!ch.length) continue;
+          // A gap and then more text on the same line: a full stop may stand in the gap, outside both frames. Take it in.
+          if (!b.lone) for (const o of bs) if (o !== b && !o.lone && Math.min(o.h, b.h) > Math.max(o.h, b.h) * .6) {
+            const dx = o.cx - b.cx, dy = o.cy - b.cy, u = dx * b.ux + dy * b.uy, gap = u - (o.w + b.w) / 2; if (u < 0 || Math.abs(-dx * b.uy + dy * b.ux) > b.h * .4 || gap < b.h * .3 || gap > b.h * 2) continue;
+            const e = Math.min(gap, b.h * .9); b = { ...b, w: b.w + e, cx: b.cx + b.ux * e / 2, cy: b.cy + b.uy * e / 2 }; break;
+          }
+          const raw = b; if (!b.lone) b = unbend(pm, d, b);
+          let { r, T, ch } = await readBox(img, b); if (!ch.length) continue;
+          // Pinyin printed close above the characters is easily caught in the same box, and then the whole line reads badly.
+          // So try the lower part alone, where the characters are, and keep what reads best.
+          if (!b.lone && raw.w > raw.h * 2.5 && ch.some(c => HAN.test(c.c)) && mean(ch) < .96) {
+            const low = (k, turn = 0) => { const h = raw.h * k, v = (raw.h - h) / 2, a = Math.cos(turn), e = Math.sin(turn); return { ...raw, h, cx: raw.cx - v * raw.uy, cy: raw.cy + v * raw.ux, ux: raw.ux * a - raw.uy * e, uy: raw.uy * a + raw.ux * e }; };
+            let best = { b, r, T, ch, v: worth(ch) }, k0 = 0, sure = () => k0 && mean(best.ch) > .955; const go = async c => { const o = await readBox(img, c), v = worth(o.ch); if (v > best.v + .15 && mean(o.ch) > mean(best.ch) + .015) { best = { b: c, ...o, v }; return true; } return false; };
+            for (const k of usualK ? [usualK, ...[.78, .62, .5].filter(k => k !== usualK)] : [.78, .62, .5]) { if (await go(low(k))) k0 = k; else if (k0) break; if (sure()) break; } if (k0) usualK = k0;
+            if (k0 && mean(best.ch) < .95) for (const t of [.02, -.02]) if (await go(low(k0, t))) break;
+            ({ b, r, T, ch } = best);
+            if (k0) { // still taller than its characters are wide apart? Then some pinyin is left on top; the frame should fit the characters.
+              const x = ch.filter(c => HAN.test(c.c)).map(c => (c.t + .5) / T * r.W / r.cw * b.w), gaps = x.slice(1).map((v, i) => v - x[i]).sort((p, q) => p - q), h = gaps[gaps.length >> 1] * 1.25;
+              if (gaps.length > 2 && h < b.h) { const v = (b.h - h) / 2; b = { ...b, h, cx: b.cx - v * b.uy, cy: b.cy + v * b.ux }; }
+            }
+          }
           if (b.lone && !/^[aAI]$/.test(ch.map(c => c.c).join('').trim())) continue;
-          const conf = ch.reduce((s, c) => s + c.p, 0) / ch.length;
+          const conf = mean(ch);
           // position of each character along the line, 0..1
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
           const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) pinyin++;

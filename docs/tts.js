@@ -60,7 +60,7 @@
   // [{py:'zhang3'} | {punct:','}]
   function chineseUnits(text, PP) {
     text = text.replace(/\d+/g, numberToChinese);
-    const map = { '，': ',', '、': ',', '；': ';', '：': ',', '。': '.', '？': '?', '！': '!', '…': '.', '—': ',', ',': ',', '.': '.', '?': '?', '!': '!' };
+    const map = { '，': ',', '、': ',', '；': ';', '：': ',', '。': '.', '？': '?', '！': '!', '…': '.', '—': ',', ',': ',', '.': '.', '?': '?', '!': '!', [SOFT]: SOFT };
     const out = []; let at = 0;
     for (const u of pinyinTokens(text, PP)) {
       const here = text.indexOf(u.origin, at); if (here >= 0) at = here + u.origin.length;
@@ -78,6 +78,30 @@
     for (let i = o.length - 2; i >= 0; i--)
       if (o[i].py && o[i + 1].py && o[i].py.endsWith('3') && units[i + 1].py.endsWith('3') && o[i + 1].py.endsWith('3')) o[i].py = o[i].py.slice(0, -1) + '2';
     return o;
+  }
+
+  // This voice slurs or repeats syllables where words follow each other without a break (红豆粥婆婆 -> 红豆婆婆婆, 都来 -> 都都来).
+  // A comma between small groups of words cures it; tighten() then takes the pause out again.
+  let words = null;
+  function groups(text) {
+    if (words === null) words = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('zh', { granularity: 'word' }) : 0; if (!words) return text;
+    const HAN = /^[\u3400-\u9fff]+$/, TAIL = /^(了|着|过|的|地|得|吗|呢|吧|啊|呀|们|里|上|下|边|来|去|起来|出来|过来|子|儿|个|只|条|头|家)$/, HEAD = /^(一|两|几|这|那|很|不|又|也|还|在|把|被|给|和|跟|的|小|大|老|好|太|最|真|每|第)$/;
+    const w = [...words.segment(text)].map(x => x.segment); let out = '', run = 0;
+    w.forEach((x, i) => {
+      if (!HAN.test(x)) { out += x; run = 0; return; }
+      let rest = 0; for (let j = i; j < w.length && HAN.test(w[j]); j++) rest += w[j].length;
+      if (run >= GROUP && rest >= 2 && !TAIL.test(x) && !HEAD.test(w[i - 1]) && !/(一|[一两几这那每].)$/.test(w[i - 1]) && w[i - 1].slice(-1) !== x[0]) { out += SOFT; run = 0; } out += x; run += x.length;
+    }); return out;
+  }
+  const SOFT = '\u2063', GROUP = 3;
+  // Shorten the pauses that groups() put in. marks: for every pause inside the text, was it put in?
+  function tighten(pcm, rate, marks) {
+    if (!marks.includes(true)) return pcm; const n = rate * .01 | 0, N = pcm.length / n | 0, quiet = new Uint8Array(N); let pk = 0; for (const v of pcm) pk = Math.max(pk, Math.abs(v));
+    for (let i = 0; i < N; i++) { let e = 0; for (let j = i * n; j < i * n + n; j++) e += pcm[j] * pcm[j]; quiet[i] = Math.sqrt(e / n) < pk * .025 ? 1 : 0; }
+    const runs = []; for (let i = 0; i < N;) { if (!quiet[i]) { i++; continue; } let j = i; while (j < N && quiet[j]) j++; if (i > 0 && j < N && j - i >= 7) runs.push([i, j]); i = j; }
+    const sure = runs.length === marks.length, all = marks.every(Boolean), keep = 5, cut = runs.filter((_, i) => all || sure && marks[i]); if (!cut.length) return pcm;
+    const out = []; let from = 0; const fade = n; for (const [a, b] of cut) { const x = (a + keep / 2 | 0) * n, y = (b - Math.ceil(keep / 2)) * n; if (y <= x + fade) continue; for (let k = 0; k < fade; k++) pcm[y - fade + k] = pcm[x - fade + k] * (1 - k / fade) + pcm[y - fade + k] * k / fade; out.push(pcm.subarray(from, x - fade)); from = y - fade; }
+    out.push(pcm.subarray(from)); const o = new Float32Array(out.reduce((s, p) => s + p.length, 0)); let at = 0; for (const p of out) { o.set(p, at); at += p.length; } return o;
   }
 
   // ---------- Inverse STFT for the Vocos vocoder ----------
@@ -150,7 +174,9 @@
     const T = parseTokens(await env.load(cfg.tokens));
     const am = await ort.InferenceSession.create(await env.load(cfg.model), so);
     const voc = await ort.InferenceSession.create(await env.load(cfg.vocoder), so);
+    let marks = [];
     async function ids(text, lang) {
+      marks = [];
       const chunks = [];
       if (lang === 'en') {
         for (const c of await ipaChunks(text, env.phonemize)) {
@@ -158,7 +184,7 @@
           chunks.push([...s, c.punct].filter(ch => ch in T).map(ch => T[ch]));
         }
       } else {
-        let u = chineseUnits(text, env.PP); if (cfg.sandhi) u = sandhi(u);
+        let u = chineseUnits(cfg.groups ? groups(text) : text, env.PP); marks = u.filter((x, i) => x.punct && i < u.length - 1).map(x => x.punct === SOFT); u.forEach(x => { if (x.punct === SOFT) x.punct = ','; }); if (cfg.sandhi) u = sandhi(u);
         let cur = [];
         for (const x of u) {
           if (x.py) { const k = x.py in T ? x.py : x.py.replace('5', '') in T ? x.py.replace('5', '') : null; if (k) cur.push(T[k]); else console.warn('no token', x.py); }
@@ -177,7 +203,7 @@
         const x = await ids(text, lang);
         const pace = cfg.pace || slow; let { mel } = await am.run({ x: new ort.Tensor('int64', i64(x), [1, x.length]), x_length: new ort.Tensor('int64', i64([x.length]), [1]), noise_scale: new ort.Tensor('float32', [cfg.noise ?? 0.667], [1]), length_scale: new ort.Tensor('float32', [pace], [1]) }); mel = stretch(ort, mel, slow / pace);
         const r = await voc.run({ mels: mel });
-        return finish(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate);
+        return finish(tighten(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate, marks), cfg.rate);
       }
     };
   }
@@ -242,5 +268,5 @@
     };
   }
 
-  root.TTS = { matcha, piper, kitten, supertonic, chineseUnits, sandhi, ipaChunks, finish };
+  root.TTS = { groups, matcha, piper, kitten, supertonic, chineseUnits, sandhi, ipaChunks, finish };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -41,7 +41,7 @@ async function tidy() {
 // Voices keep one copy of their numbers instead of two: half the memory, same speed and sound.
 const env = { load, opts: { ...opts, extra: { session: { disable_prepacking: '1' } } }, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
 const make = {
-  duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1, pace: 1.05, noise: 0 }),
+  duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1, pace: 1.05, noise: 0, groups: 1 }),
   kit: () => TTS.kitten(env, { tokens: 'kit.txt', model: 'kit.onnx', style: 'kit.bin', speed: 0.85 })
 };
 const SLOW = 1.12; // slightly slower than normal speech
