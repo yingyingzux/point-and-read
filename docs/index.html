@@ -30,7 +30,7 @@ a.btn.main{background:var(--teal);color:#fff}
 button:disabled{opacity:.5}
 svg{display:block}
 b.zh{display:block;font-size:1em;line-height:1.1}
-b.zh+span{display:block;font-size:.55em;font-weight:600;line-height:1.3}
+.en{display:block;font-size:.5em;font-weight:600;line-height:1.35;opacity:.92}
 /* the child's two screens */
 #home,#play{position:fixed;inset:0;padding:max(14px,env(safe-area-inset-top,0px)) max(14px,env(safe-area-inset-right,0px)) max(18px,env(safe-area-inset-bottom,0px)) max(14px,env(safe-area-inset-left,0px));user-select:none;-webkit-user-select:none}
 #home{background:var(--sun);display:grid;grid-template-rows:minmax(0,1fr) auto auto;justify-items:center;align-items:center;gap:16px}
@@ -38,21 +38,44 @@ b.zh+span{display:block;font-size:.55em;font-weight:600;line-height:1.3}
 #cam{border:0;border-radius:44px;background:var(--coral);color:#fff;font-size:46px;font-weight:700;padding:20px 44px 20px 34px;display:flex;align-items:center;gap:22px;text-align:left;box-shadow:0 8px 0 #b32c39}
 #cam:active{transform:translateY(6px);box-shadow:0 2px 0 #b32c39}
 #cam svg{width:84px;height:84px;flex:none}
-#nocam{margin:0;font-size:24px;font-weight:700;text-align:center;line-height:1.3}
-#play{background:var(--deep);color:#fff;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:14px;justify-items:center}
-#frame{width:100%;height:100%;display:flex;align-items:center;justify-content:center}
-#pic{position:relative;border-radius:22px;overflow:hidden;width:100%;height:100%}
+#nocam{display:flex;align-items:center;gap:16px;max-width:520px;background:#fff6d2;border-radius:24px;padding:14px 22px;font-size:20px;font-weight:700;line-height:1.4}#nocam svg{width:52px;height:52px;flex:none}#nocam p{margin:0}
+#size{margin:0;font-size:16px;font-weight:600;text-align:center}
+#play{background:var(--deep);color:#fff;padding:0;overflow:hidden}
+/* the camera goes to the edges; the words stand below it, beside it, or float on it, wherever there is room */
+#frame{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+[data-room=below] #frame{align-items:flex-start}[data-room=side] #frame{justify-content:flex-start}
+#play{--y:0px;--b:calc(var(--y) + var(--h,100%))}
+/* a tall phone has room to keep the round buttons off the book */
+#play.tall{--y:calc(max(14px,env(safe-area-inset-top,0px)) + 72px)}#play.tall #pic{border-radius:30px;margin-top:var(--y)}
+#pic{position:relative;overflow:hidden;width:var(--w,100%);height:var(--h,100%);background:#062f36;isolation:isolate;touch-action:manipulation}
+#play[data-room=below]:not(.tall) #pic{border-radius:0 0 30px 30px}[data-room=side] #pic{border-radius:0 30px 30px 0}
 #pic>*{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}
-#view{touch-action:manipulation}
-#mood{display:flex;align-items:center;gap:20px;font-size:42px;font-weight:700;min-height:104px}
-#mood svg{width:88px;height:88px;flex:none;fill:var(--sun)}
+#view{mix-blend-mode:overlay}#top2{pointer-events:none}
+.say{position:absolute;display:flex;align-items:center;justify-content:center;gap:22px;font-size:48px;font-weight:700;text-align:left;color:#fff;border:0;background:none;padding:0;min-height:0;border-radius:0}
+.say:disabled{opacity:1;pointer-events:none}
+.say svg{width:104px;height:104px;flex:none;fill:var(--sun)}
+[data-room=below] .say{left:0;right:0;top:var(--b);bottom:env(safe-area-inset-bottom,0px)}
+[data-room=side] .say{left:var(--w);right:env(safe-area-inset-right,0px);top:50px;bottom:0;flex-direction:column;gap:12px;text-align:center}
+[data-room=strip] #frame{align-items:flex-start}#play[data-room=strip] #pic{border-radius:0 0 26px 26px}
+[data-room=strip] .say{left:0;right:0;top:var(--b);bottom:env(safe-area-inset-bottom,0px);font-size:38px;gap:16px}[data-room=strip] .say svg{width:64px;height:64px}
+[data-room=strip] .say>span{display:flex;align-items:baseline;gap:14px}[data-room=strip] .en{font-size:.68em}
+#play:not([data-room]) .say{inset:0}
+#mood svg{transition:none}
 #mood[data-is=point] svg,#mood[data-is=book] svg{animation:nod 1.6s ease-in-out infinite}
 #mood[data-is=talk] svg{animation:beat .9s ease-in-out infinite}
-@keyframes nod{50%{transform:translateY(-9px)}}
-@keyframes beat{50%{transform:scale(1.12)}}
-#sound{display:flex;align-items:center;gap:18px;border:0;border-radius:40px;background:var(--coral);color:#fff;font-size:40px;font-weight:700;padding:14px 36px 14px 26px;min-height:104px;text-align:left}
-#sound svg{width:72px;height:72px;fill:#fff}
+#mood[data-is=wait] svg{animation:turn 1.1s linear infinite}#mood[data-is=wait].loading svg{animation:breathe 1.6s ease-in-out infinite}
+#percent{font-size:.5em;font-weight:700;color:var(--sun);font-variant-numeric:tabular-nums}
+#percent:not(:empty){margin-left:.5em}
+#mood[data-is=net]:not(:disabled),#mood[data-is=again]:not(:disabled){background:var(--coral);border-radius:44px;padding:14px 34px 14px 24px}
+[data-room=strip] #mood:not(:disabled){inset:auto;left:50%;top:calc((100% + var(--b))/2);transform:translate(-50%,-50%);white-space:nowrap;padding:4px 30px 4px 20px}
+[data-room=below] #mood:not(:disabled){inset:auto;left:50%;top:calc((100% + var(--b))/2);transform:translate(-50%,-50%);white-space:nowrap}
+#sound{background:none}#sound>span,#sound svg{fill:#fff}
+[data-room] #sound,#sound{background:var(--coral)}
+[data-room=below] #sound{border-radius:30px 30px 0 0;top:calc(var(--b) + 14px)}
 #sound:not([hidden])+#mood{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@keyframes breathe{50%{opacity:.55}}@keyframes nod{50%{transform:translateY(-9px)}}
+@keyframes beat{50%{transform:scale(1.12)}}@keyframes turn{to{transform:rotate(1turn)}}
 .corner{position:fixed;z-index:2;top:max(14px,env(safe-area-inset-top,0px));width:60px;height:60px;min-height:0;padding:12px;border:0;border-radius:50%;background:rgba(255,255,255,.88);color:var(--teal);touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
 .corner svg{width:36px;height:36px;fill:currentColor;pointer-events:none}
 #stop{left:max(14px,env(safe-area-inset-left,0px))}
@@ -61,23 +84,33 @@ b.zh+span{display:block;font-size:.55em;font-weight:600;line-height:1.3}
 #gear.held::after{opacity:1;transform:none;transition:transform .9s linear,opacity .2s}
 #hint{position:fixed;z-index:2;right:max(14px,env(safe-area-inset-right,0px));top:calc(max(14px,env(safe-area-inset-top,0px)) + 72px);background:#fff;color:var(--ink);border-radius:14px;padding:8px 14px;font-weight:700}
 /* the grown-ups' page */
-#parents{position:fixed;inset:0;z-index:3;background:#fff;overflow:auto;-webkit-overflow-scrolling:touch}
-#parents section{padding:26px max(20px,calc((100vw - 1000px)/2))}
-#top{background:var(--sun)}#keep{background:var(--pale)}summary{min-height:44px;font-weight:700;cursor:pointer;padding:10px 0}
-h1{font-size:34px;line-height:1.1;margin:0 0 14px}
-h2{font-size:26px;line-height:1.15;margin:0 0 6px}
-h3{font-size:19px;margin:18px 0 8px}
-p{margin:0 0 14px;max-width:66ch}
-.main{background:var(--teal);color:#fff;font-weight:700;min-height:56px;padding:10px 26px}
-.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:12px}
+#parents{position:fixed;inset:0;z-index:3;background:#f4f1e6;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 max(16px,env(safe-area-inset-right,0px)) max(28px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+#bar{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;max-width:1040px;margin:0 auto;padding:max(16px,env(safe-area-inset-top,0px)) 0 14px;background:#f4f1e6}
+#cards{max-width:1040px;margin:0 auto;display:grid;gap:16px;align-items:start}
+@media(min-width:820px){#cards{grid-template-columns:1fr 1fr}}
+.card{background:#fff;border-radius:24px;padding:24px}.stack{display:grid;gap:16px}
+h1{font-size:32px;line-height:1.1;margin:0}
+h2{font-size:21px;line-height:1.2;margin:0}
+h3{font-size:17px;margin:24px 0 8px}
+.card h2:not(:first-child){margin-top:26px}
+p{margin:0;max-width:60ch}.card>*+*{margin-top:14px}.card>h2+*{margin-top:10px}
+.main{background:var(--teal);color:#fff;font-weight:700}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}details>*+*{margin-top:12px}
+/* one choice out of a few */
+.pick{display:flex;background:#e6efee;border-radius:16px;padding:4px;gap:4px}
+.pick button{flex:1;border:0;background:none;padding:8px 6px;min-height:46px;border-radius:12px;font-weight:600;color:var(--teal)}
+.pick button.on{background:var(--teal);color:#fff}
 #status,#offline{font-weight:700}
-#found{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-#found button{width:100%;text-align:left;border-color:transparent}
-#found small{display:block;padding:2px 18px;font-size:14px}
-button.on{background:var(--coral);border-color:var(--coral);color:#fff}
-textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;border-radius:12px;border:0;padding:12px;color:var(--ink);background:#fff}
-@media(max-height:560px){#home{grid-template:minmax(0,1fr) auto/1fr 1fr}#art{grid-row:1/3}#cam{align-self:center}#mood,#sound{min-height:64px;font-size:30px}#mood svg,#sound svg{width:56px;height:56px}}
-@media(max-width:380px){#cam{font-size:38px;padding:16px 30px 16px 24px}#mood{font-size:36px}}
+#found{list-style:none;margin:0 -10px;padding:0}#found:not(:empty){margin-top:6px}
+#found:empty{display:none}
+#found li+li{border-top:1px solid #e3e9e8}
+#found button{width:100%;text-align:left;border:0;border-radius:12px;background:none;padding:12px 10px}
+#found button.on{background:#ffeaa0;color:var(--ink)}
+#parents button:disabled{opacity:.4}
+summary{min-height:44px;font-weight:700;cursor:pointer;padding:10px 0}
+textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;border-radius:12px;border:1px solid #c5d3d2;padding:12px;color:var(--ink);background:#fff}
+@media(max-height:560px){#home{grid-template:minmax(0,1fr) auto/1fr 1fr}#art{grid-row:1/3}#cam{align-self:end}#size{align-self:start;grid-column:2}#nocam{grid-column:2;align-self:start;padding:8px 16px;font-size:17px}#home:not(:has(#nocam[hidden])) #size{display:none}#cam{font-size:38px;padding:14px 30px 14px 22px}#cam svg{width:64px;height:64px}}
+@media(max-width:380px){#cam{font-size:38px;padding:16px 30px 16px 24px}[data-room=below] .say{font-size:40px}[data-room=below] .say svg{width:84px;height:84px}}
 @media(prefers-reduced-motion:reduce){#mood svg{animation:none!important}}
 </style>
 </head>
@@ -92,6 +125,10 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
 <symbol id="i-gear" viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.980 0-3.600-1.620-3.600-3.600s1.620-3.600 3.600-3.600 3.600 1.620 3.600 3.600-1.620 3.600-3.600 3.600z"/></symbol>
 <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19" stroke="currentColor" stroke-width="3.600" stroke-linecap="round"/></symbol>
 <symbol id="i-wait" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#2b6b74" stroke-width="4"/><circle id="ring" cx="12" cy="12" r="9" fill="none" stroke="#ffd640" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="4 100" transform="rotate(-90 12 12)"/></symbol>
+<symbol id="i-look" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 5C6.800 5 2.900 8.600 1.200 12c1.700 3.400 5.600 7 10.800 7s9.100-3.600 10.800-7C21.100 8.600 17.200 5 12 5zm0 2.300a4.700 4.700 0 1 1 0 9.400 4.700 4.700 0 0 1 0-9.400z"/><circle cx="12" cy="12" r="2.700"/></symbol>
+<symbol id="i-dark" viewBox="0 0 24 24"><path d="M12 5.500a5.600 5.600 0 0 0-3.300 10.100c.5.400.8 1 .8 1.600v.6h5v-.6c0-.6.3-1.200.8-1.600A5.600 5.600 0 0 0 12 5.500zM9.700 19.200h4.600v.9a1.500 1.500 0 0 1-1.500 1.500h-1.600a1.500 1.500 0 0 1-1.500-1.500z"/><path d="M12 1.200v2M3.900 4.500l1.500 1.400M20.100 4.500l-1.500 1.400M1.400 12h2.100M20.500 12h2.100" stroke="#ffd640" stroke-width="2" stroke-linecap="round"/></symbol>
+<symbol id="i-again" viewBox="0 0 24 24"><path d="M19.200 12a7.200 7.200 0 1 1-2.300-5.300" fill="none" stroke="currentColor" stroke-width="2.900" stroke-linecap="round"/><path d="M20.600 2.600v6.200h-6.200z" fill="currentColor"/></symbol>
+<symbol id="i-nocam" viewBox="0 0 24 24"><path fill="#12353b" d="M9 4 7.300 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.300L15 4z"/><circle cx="12" cy="13" r="4.600" fill="#ffd640"/><path d="M3.500 2.500l17 19" stroke="#c9303f" stroke-width="2.800" stroke-linecap="round"/></symbol>
 </defs></svg>
 
 <main id="home">
@@ -107,53 +144,62 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
     <path d="M400 266c0-26 38-26 38 0v76l54 14c26 7 40 24 36 50l-8 54H396l-52-74c-14-22 14-42 32-24l24 24z" fill="#f2b48c"/><path d="M438 266v76l54 14c26 7 40 24 36 50l-8 54h-46c18-52 12-86-52-96V254c10 0 16 5 16 12z" fill="#dc9468"/>
     <rect x="405" y="254" width="26" height="24" rx="12" fill="#ffe1cd"/>
   </svg>
-  <button id="cam"><svg aria-hidden="true"><use href="#i-cam"/></svg><span><b class="zh">开始</b><span>Start</span></span></button>
-  <p id="nocam" role="status" hidden>请允许相机<br>或用 Safari 打开<br>Allow camera, or use Safari</p>
+  <button id="cam"><svg aria-hidden="true"><use href="#i-cam"/></svg><span><b class="zh" lang="zh">开始</b><span class="en" lang="en">Start</span></span></button>
+  <p id="size" hidden></p>
+  <div id="nocam" role="alert" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-nocam"/></svg><p></p></div>
 </main>
 
+<p id="live" class="sr" role="status"></p>
 <main id="play" hidden>
-  <div id="frame"><div id="pic"><video id="video" playsinline muted></video><canvas id="view" width="1080" height="1440" aria-label="相机画面 Camera picture"></canvas></div></div>
-  <button id="sound" hidden><svg aria-hidden="true"><use href="#i-talk"/></svg><span><b class="zh">打开声音</b><span>Sound on</span></span></button>
-  <div id="mood" data-is="wait" role="status"><svg aria-hidden="true"><use href="#i-wait"/></svg><span><b class="zh">等一等</b><span>Wait</span></span></div>
+  <ol id="sentences" class="sr" aria-label="这一页的句子 Sentences on this page"></ol>
+  <div id="frame"><div id="pic"><video id="video" playsinline muted></video><canvas id="still" hidden></canvas><canvas id="view" aria-label="相机画面 Camera picture"></canvas><canvas id="top2" aria-hidden="true"></canvas></div></div>
+  <button id="sound" class="say" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-talk"/></svg><span><b class="zh" lang="zh">打开声音</b><span class="en" lang="en">Sound on</span></span></button>
+  <button id="mood" class="say" data-is="wait" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-wait"/></svg><span><b class="zh" lang="zh">等一等</b><span class="en" lang="en">Wait</span></span><span id="percent"></span></button>
   <button id="stop" class="corner" aria-label="关闭相机 Close camera"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
 </main>
 <button id="gear" class="corner" aria-label="大人设置，按住打开 For grown-ups, press and hold"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
 <div id="hint" hidden>按住 Hold</div>
 
-<div id="parents" hidden>
-<section id="top">
-  <h1 data-zh="给大人用">For grown-ups</h1>
-  <div class="row"><button class="main" id="back" data-zh="回到点读">Back to reading</button></div>
-  <h2 data-zh="读什么">What to read</h2>
-  <div class="row"><button data-pref="read:both" data-zh="中文和英文">Chinese and English</button><button data-pref="read:zh" data-zh="只读中文">Chinese only</button><button data-pref="read:en" data-zh="只读英文">English only</button></div>
-  <h2 data-zh="读多快">How fast</h2>
-  <div class="row"><button data-pref="pace:slow" data-zh="慢一点">Slower</button><button data-pref="pace:normal" data-zh="正常">Normal</button><button data-pref="pace:quick" data-zh="快一点">Faster</button></div>
+<div id="parents" role="dialog" aria-modal="true" aria-labelledby="title" hidden>
+<header id="bar"><h1 id="title" data-zh="给大人用">For grown-ups</h1><button class="main" id="back" data-zh="回到点读">Back to reading</button></header>
+<div id="cards">
+<div class="stack">
+<section class="card">
+  <h2 id="l-read" data-zh="读什么">What to read</h2>
+  <div class="pick" role="group" aria-labelledby="l-read"><button data-pref="read:both" data-zh="中英文">Both</button><button data-pref="read:zh" data-zh="只读中文">Chinese</button><button data-pref="read:en" data-zh="只读英文">English</button></div>
+  <h2 id="l-pace" data-zh="读多快">How fast</h2>
+  <div class="pick" role="group" aria-labelledby="l-pace"><button data-pref="pace:slow" data-zh="慢一点">Slower</button><button data-pref="pace:normal" data-zh="正常">Normal</button><button data-pref="pace:quick" data-zh="快一点">Faster</button></div>
 </section>
-<section>
+<section class="card">
   <h2 data-zh="这一页">This page</h2>
-  <p id="status" data-zh="相机已关闭。">Camera is off.</p>
-  <div class="row"><button id="whole" data-zh="读整页">Read the whole page</button><button id="again" data-zh="重新认这一页">Look at the page again</button><button id="flip" data-zh="画面倒过来">Turn picture upside down</button></div>
+  <p id="status" role="status" data-zh="相机已关闭。">Camera is off.</p>
+  <div class="row"><button id="whole" class="main" data-zh="读整页">Read the whole page</button><button id="again" data-zh="重新认字">Look again</button><button id="flip" data-zh="画面倒过来">Turn upside down</button></div>
   <ol id="found"></ol>
-  <h3 data-zh="没有书？用样页试试">No book here? Try a sample page</h3>
-  <div class="row"><button data-page="samples/page-zh.jpg">中文样页</button><button data-page="samples/page-en.jpg">English sample</button></div>
 </section>
-<section id="keep">
+</div>
+<div class="stack">
+<section class="card">
+  <h2 data-zh="没有书？用样页试试">No book here? Try a sample page</h2>
+  <div class="row"><button data-page="samples/page-zh.jpg" data-zh="中文样页">Chinese page</button><button data-page="samples/page-en.jpg" data-zh="英文样页">English page</button></div>
+</section>
+<section class="card">
   <h2 data-zh="存在这台设备里">On this device</h2>
   <p id="offline" role="status">…</p>
   <p data-zh="相机画面和声音只在这台设备里用，不会上传，也不会保存。五分钟没人用，相机会自动关闭。">Camera pictures and sound are used only on this device. They are never uploaded or saved. The camera closes by itself after five minutes without use.</p>
   <p id="counted" hidden data-zh="这个网站用 Google Analytics 统计访问次数。它收不到照片、声音和书里的内容。">This website counts visits with Google Analytics. It gets no pictures, no sound and nothing from the book.</p>
-  <details id="trouble"><summary data-zh="有问题？">Something wrong?</summary>
-    <p data-zh="点一下，会打开邮件，收件人和内容都已经写好，发出去就行。它会直接到做点读的人那里。">Tap to open an email with everything filled in, then send. It goes straight to the person who makes this app.</p>
-    <div class="row"><a class="btn main" id="send" href="mailto:hi@yingyingz.com" data-zh="发邮件">Send an email</a></div>
-    <p data-zh="也可以在 GitHub 上报告。那里需要账号，而且谁都能看到，所以不会带上认到的句子。">Or report it on GitHub. That needs an account and anyone can see it, so the sentences it read are left out.</p>
-    <div class="row"><a class="btn" id="github" href="https://github.com/yingyingzux/point-and-read/issues/new" target="_blank" rel="noopener" data-zh="在 GitHub 上报告">Report on GitHub</a></div>
-    <details><summary data-zh="看完整记录">See the full record</summary>
-      <p data-zh="有速度、出错信息和认到的句子，没有照片。">Speeds, errors and the sentences it read. No pictures.</p>
-      <textarea id="results" readonly aria-label="Results"></textarea>
-      <div class="row"><button id="copy" data-zh="复制">Copy</button><span id="copied" role="status"></span></div>
-    </details>
+</section>
+<section class="card" id="trouble">
+  <h2 data-zh="有问题？">Something wrong?</h2>
+  <p data-zh="点一下，会打开邮件，收件人和内容都已经写好，发出去就行。它会直接到做点读的人那里。">Tap to open an email with everything filled in, then send. It goes straight to the person who makes this app.</p>
+  <div class="row"><a class="btn main" id="send" href="mailto:hi@yingyingz.com" data-zh="发邮件">Send an email</a><a class="btn" id="github" href="https://github.com/yingyingzux/point-and-read/issues/new" target="_blank" rel="noopener" data-zh="在 GitHub 上报告">Report on GitHub</a></div>
+  <details><summary data-zh="看完整记录">See the full record</summary>
+    <p data-zh="有速度、出错信息和认到的句子，没有照片。GitHub 谁都能看到，所以那里不带认到的句子。">Speeds, errors and the sentences it read. No pictures. Anyone can see GitHub, so the sentences are left out there.</p>
+    <textarea id="results" readonly aria-label="Results"></textarea>
+    <div class="row"><button id="copy" data-zh="复制">Copy</button><span id="copied" role="status"></span></div>
   </details>
 </section>
+</div>
+</div>
 </div>
 <script src="ocr.js"></script>
 <script src="track.js"></script>

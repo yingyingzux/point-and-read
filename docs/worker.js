@@ -24,11 +24,16 @@ async function load(name) {
     const url = base + p; let r = null, hit = false;
     try { r = cache && await cache.match(url); hit = !!r; } catch (e) { }
     if (!r) { r = await fetch(url); if (!r.ok) throw new Error('Could not download ' + p + ' (' + r.status + ')'); }
-    const buf = new Uint8Array(await r.arrayBuffer());
-    if (cache && !hit) try { await cache.put(url, new Response(buf)); } catch (e) { cache = null; }
-    out.set(buf, at); at += buf.length;
+    const start = at; let told = performance.now();
+    if (hit || !r.body) { const buf = new Uint8Array(await r.arrayBuffer()); out.set(buf, at); at += buf.length; }
+    else for (const rd = r.body.getReader(); ;) { // piece by piece, so the number on the screen keeps moving
+      const { done, value } = await rd.read(); if (done) break; if (at + value.length > m.size) throw new Error('Could not download ' + p + ' (size)'); out.set(value, at); at += value.length;
+      if (performance.now() - told > 250) { told = performance.now(); postMessage({ progress: name, done: at, size: m.size }); }
+    }
+    if (cache && !hit) try { await cache.put(url, new Response(out.subarray(start, at))); } catch (e) { cache = null; }
     postMessage({ progress: name, done: at, size: m.size });
   }
+  if (at !== m.size) throw new Error('Could not download ' + name + ' (cut short)');
   return out.buffer;
 }
 // Frees the space of files from older versions (only this app's own model files).
@@ -65,7 +70,7 @@ const jobs = {
   async voice(m) { const t = performance.now(); await makeRoom([768, 512]); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t, ...memory() }; },
   async speak(m) {
     const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, m.slow || SLOW);
-    return { pcm, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate, ...memory() };
+    return { pcm, times: pcm.times || null, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate, ...memory() };
   }
 };
 let chain = Promise.resolve();

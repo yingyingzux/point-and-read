@@ -99,10 +99,11 @@ function finger(img, only) {
 const jobs = {
   // Following the page works before the finger finder has loaded. onFail is told when the finger finder cannot run here.
   init(m) { base = m.base; if (inWorker && typeof OffscreenCanvas === 'undefined') return { cannot: true }; startHand().catch(e => m.onFail ? m.onFail(e) : postMessage({ cannot: String(e && e.message || e) })); return {}; },
+  // brief: only follow the page, do not search for the finger.
   // pic: the picture. full: also hand back every pixel and remember this moment, for reading. fresh: forget the old page.
   look(m) {
     const t0 = performance.now(), { pic, flip } = m, W = m.W || pic.width, H = m.H || pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
-    const img = pixels('small', pic, w, h, flip), t1 = performance.now(), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null; cur.img = small;
+    const img = pixels('small', pic, w, h, flip), t1 = performance.now(), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), light: cur[0].g.reduce((s, v) => s + v, 0) / cur[0].g.length, track: null }; let full = null; cur.img = small;
     if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; }
     pic.close && pic.close();
     const step = prev && prev[0].w === cur[0].w ? TRACK.align(prev, cur, I3) : null; out.move = step ? TRACK.shift(step.H) : 1; prev = cur;
@@ -112,7 +113,7 @@ const jobs = {
       if (next) TRACK.follow(next, cur, step);
     }
     if (m.full) { if (m.fresh) { now = TRACK.start(cur); next = null; } else next = TRACK.start(cur); out.track = null; }
-    const t2 = performance.now(); if (hand && !m.full) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there;
+    const t2 = performance.now(); if (hand && !m.full && !m.brief) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there;
       // Nothing lies on the page: no need to search for a hand every time.
       if (t && t.score > .7 && !there && !m.handThere && quiet++ % 6) { tip = null; out.hand = { seen: false, tip: null }; } else { if (there) quiet = 0; else way = 0; out.hand = finger(img, there); settle(); } }
     out.ms = [t1 - t0, t2 - t1, performance.now() - t2]; out.full = full; return out;

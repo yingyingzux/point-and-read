@@ -14,7 +14,7 @@ async def m():
         await g.wait_for_function('crossOriginIsolated&&window.gaLoaded',timeout=60000);print('after reload',await g.evaluate('JSON.stringify(dataLayer[1])'),hits)
         await g.reload();await g.wait_for_function('window.gaLoaded');print('manual reload',await g.evaluate('JSON.stringify(dataLayer[1])'))
         await g.wait_for_timeout(4000);await g.evaluate("document.querySelector('[data-page*=page-zh]').click()");await g.wait_for_function('log.reads.length',timeout=90000)
-        await g.evaluate("$('parents').hidden=false;$('trouble').open=true;window.open=u=>{window.went=u};window.seen='';document.addEventListener('click',e=>{const a=e.target.closest('a');if(a)seen+=a.href+' '},true);document.addEventListener('click',e=>{const a=e.target.closest('a');if(a)seen+=a.href+' '})")
+        await g.evaluate("$('parents').hidden=false;document.querySelector('details').open=true;window.open=u=>{window.went=u};window.seen='';document.addEventListener('click',e=>{const a=e.target.closest('a');if(a)seen+=a.href+' '},true);document.addEventListener('click',e=>{const a=e.target.closest('a');if(a)seen+=a.href+' '})")
         await g.click('#github');print('github',unquote(await g.evaluate('went'))[:90])
         nav=[];cd=await c.new_cdp_session(g);await cd.send('Page.enable');cd.on('Page.frameRequestedNavigation',lambda e:nav.append(e['url']))
         await g.click('#send');await g.wait_for_timeout(500);print('mail',[(len(u),unquote(u)[:60]) for u in nav]);print('counter sees',await g.evaluate('seen'))

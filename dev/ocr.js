@@ -181,20 +181,27 @@
     for (let t = 0; t < T; t++) {
       let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
       if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi].replace(/[Ａ-Ｚａ-ｚ０-９]/, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : ' ', p: m, t, alt: [] }); last = mi;
-      if (mi && (m < .9 || (chars.length === 1 && m < .998))) { const a = chars[chars.length - 1].alt; for (let c = 1; c < Math.min(C, dict.length); c++) if (c !== mi && p[o + c] > .003) a.push([dict[c], p[o + c]]); }
+      if (mi && m >= .9 && m < .998 && TWINS[dict[mi]]) { const k = dict.indexOf(TWINS[dict[mi]]); if (k > 0 && p[o + k] > .0003) chars[chars.length - 1].alt.push([dict[k], p[o + k]]); }
+      if (mi && (m < .9 || (chars.length === 1 && m < .998))) { const a = chars[chars.length - 1].alt; for (let c = 1; c < Math.min(C, dict.length); c++) if (c !== mi && p[o + c] > (dict[c] === TWINS[dict[mi]] ? .0003 : .003)) a.push([dict[c], p[o + c]]); }
     }
     return chars;
   }
   // Second thoughts about doubtful letters, with help from common words (words.js, may be missing)
   let pairs = null; const hasPair = (a, b) => { if (!pairs) { pairs = new Map(); if (root.WORDS) for (const w of root.WORDS.zh.split(' ')) pairs.set(w[0], w); } const w = pairs.get(a); return !!w && w.indexOf(b, 1) > 0; };
   const HAN = /[\u3400-\u9fff]/;
+  // Characters that look alike on a small or blurred page. Only the one that makes a word with its neighbour can be right: 石臼, not 石白.
+  const TWINS = {}; for (const g of '白臼,自臼,百臼,米来,末未,免兔,贝见,乌鸟,晴睛,喝渴,蓝篮,狼狠,幕慕,休体,九丸,折拆,坑抗,杨扬,侯候,土士'.split(',')) { TWINS[g[0]] = g[1]; if (!/[白自百米乌]/.test(g[0])) TWINS[g[1]] = g[0]; }
+  const ALONE = /[的来了是在有他她我你它不就都也很大小人说看到去上下里个这那着过会熬]/; // often a word by itself
   function mend(ch) {
     ch.forEach((c, i) => {
       const next = d => { let j = i + d; while (ch[j] && !ch[j].c.trim()) j += d; return ch[j] ? ch[j].c : ''; }, a = next(-1), b = next(1);
       if (c.c === '■' && (HAN.test(a) || HAN.test(b))) c.c = '回'; // decorative letters draw it as a full box
       if (/[.．·]/.test(c.c) && (HAN.test(a) || /[”」』）]/.test(a)) && !/[0-9A-Za-z.．]/.test(b)) c.c = '。';
       else if (/[，,]/.test(c.c) && HAN.test(a) && c.alt.reduce((n, [d, p]) => n + (/[.．。]/.test(d) ? p : 0), 0) > .06) c.c = '。';
-      if (HAN.test(c.c) && c.alt.length && !hasPair(a, c.c) && !hasPair(c.c, b)) { const d = c.alt.filter(([d]) => HAN.test(d) && (hasPair(a, d) || hasPair(d, b))).sort((x, y) => y[1] - x[1])[0]; if (d) c.c = d[0]; }
+      if (HAN.test(c.c) && c.alt.length && !hasPair(a, c.c) && !hasPair(c.c, b)) { const d = c.alt.filter(([d]) => HAN.test(d) && (hasPair(a, d) || hasPair(d, b))).sort((x, y) => y[1] - x[1])[0]; if (d) c.c = d[0];
+        else { const lone = !ALONE.test(c.c) && c.p < .75 && c.alt.find(([d, p]) => p > .25 && ALONE.test(d)); if (lone) c.c = lone[0]; } }
+      const twin = TWINS[c.c]; if (twin && c.p < .998 && c.alt.some(([d]) => d === twin) && !hasPair(a, c.c) && !hasPair(c.c, b) && (hasPair(a, twin) || hasPair(twin, b))) c.c = twin;
+      if (c.c === '敖' && !hasPair(a, c.c) && !hasPair(c.c, b)) c.c = '熬';
     });
     // "stirch" -> "stitch": not a word? Then take the reader's second guess for one letter, if that makes a common one.
     if (known('the')) for (let i = 0, j; i < ch.length; i = j + 1) {
@@ -225,6 +232,11 @@
     return best || w;
   }
   function known(w) { if (!root.WORDS || !root.WORDS.real) return false; if (!real) { real = unpack(root.WORDS.real); rare = unpack(root.WORDS.rare); } return real.has(w) || rare.has(w); }
+  // "turle" -> "turtle": one letter was not seen. Only when exactly one common word fits.
+  const regrow = t => !known('the') ? t : t.replace(/[a-z]{5,}/g, (w, i) => {
+    if (/[A-Za-z'’]/.test(t[i - 1] || '') || /[A-Za-z'’]/.test(t[i + w.length] || '') || known(w)) return w; const fit = new Set();
+    for (let k = 0; k <= w.length; k++) for (const c of 'abcdefghijklmnopqrstuvwxyz') { const v = w.slice(0, k) + c + w.slice(k); if (real.has(v)) fit.add(v); } return fit.size === 1 ? [...fit][0] : w;
+  });
   // How much of an English text is not words at all? Blurred print gives "coar ol many coiors", often with full confidence.
   function odd(t) { if (!known('the')) return 0; const w = (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 2), bad = w.filter(x => !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length; return bad > 1 ? bad / w.length : 0; }
   const spaced = t => { if (!known('the')) return t; return t.replace(/([a-z]in['’])(?=[a-z]{2})/g, '$1 ').replace(/[A-Za-z]{3,}(?!['’A-Za-z])/g, (w, i) => /['’]/.test(t[i - 1] || '') || /[A-Z]/.test(w.slice(1)) || (/^[A-Z]/.test(w) && w[0] !== 'I' && !/^(To|In|On|At|And|But|For|With|As|So|Of)(the|my|his|her|a|in|on|it|he|she|you|we)$/.test(w)) ? w : unglue(w)); };
@@ -327,7 +339,8 @@
     // One or two characters of the next page look in at the side of the picture, cut off. Beside a real text they are not worth reading aloud.
     // Alone in the picture ("停" on a sign) they are the text itself.
     const len = b => b.reduce((n, l) => n + l.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0), most = Math.max(...blocks.map(len));
-    const scrap = b => b.every(l => { const m = isCJK(l.text) ? 4 : 5, reach = Math.abs(l.ux) * l.w / 2 + l.h * .9; return len([l]) <= m && (l.cx - reach < 0 || l.cx + reach > W); }) && most >= 8 && len(b) * 1.5 < most;
+    const main = (blocks.find(b => len(b) === most) || []).reduce((h, l) => Math.max(h, l.h), 0); // a big title is never a scrap
+    const scrap = b => b.every(l => { const m = isCJK(l.text) ? 4 : 5, reach = Math.abs(l.ux) * l.w / 2 + Math.min(l.h * .9, W * .035); return len([l]) <= m && l.h < main * 1.3 && (l.cx - reach < 0 || l.cx + reach > W); }) && most >= 8 && len(b) * 1.5 < most;
     for (let i = blocks.length; i--;) if (scrap(blocks[i])) blocks.splice(i, 1);
     const top = b => Math.min(...b.map(l => l.ry)), left = b => Math.min(...b.map(l => l.rx - l.w / 2));
     const mid = W * .5, spread = blocks.length > 1 && blocks.every(b => { const l = left(b), r = Math.max(...b.map(x => x.rx + x.w / 2)); return r < mid * 1.08 || l > mid * .92; });
@@ -335,7 +348,7 @@
     const out = [];
     for (const b of blocks) {
       const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => r.every(m => Math.abs(m.ry - l.ry) < Math.max(m.h, l.h) * .5 && Math.abs(m.rx - l.rx) > (m.w + l.w) / 2 - Math.min(m.h, l.h))); r ? r.push(l) : rows.push([l]); }
-      let cur = null; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
+      let cur = null, hole = false; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
       // two boxes of one line may overlap a little: give each letter there to one box only
       for (const r of rows) {
         r.sort((p, q) => p.rx - q.rx);
@@ -352,11 +365,12 @@
         cs.forEach((c, i) => { if (/[!:|]/.test(c.c) && cs[i - 1] && cs[i + 1] && /[A-Z]/.test(cs[i - 1].c) && /[A-Z]/.test(cs[i + 1].c)) c.c = 'I'; }); // D!NOSAUR
         const add = (a, z) => {
           if (z <= a) return; let s = cs.slice(a, z).map(c => c.c).join('').trim(); if (!s) return;
-          if (!cur) cur = { text: '', segs: [], p: [] };
+          if (!cur) { cur = { text: '', segs: [], p: [], hole }; hole = false; }
           const pc = cur.text.slice(-1); if (cur.text) { if (/[A-Za-z]-$/.test(cur.text) && /^[a-z]/.test(s)) cur.text = cur.text.slice(0, -1); else if (!(isCJK(pc) || /[，。！？：；、“”]/.test(pc)) || /^[A-Za-z]/.test(s)) cur.text += ' '; }
           cur.text += s; cur.p.push(...cs.slice(a, z).map(c => c.p));
           const x0 = a === 0 ? 0 : (cs[a - 1].x + cs[a].x) / 2, x1 = z === cs.length ? 1 : (cs[z - 1].x + cs[z].x) / 2;
-          cur.segs.push({ x0, x1, cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy });
+          const letters = []; for (let i = a; i < z; i++) if (LETTER.test(cs[i].c)) letters.push([cs[i].c, i === a ? x0 : (cs[i - 1].x + cs[i].x) / 2, i === z - 1 ? x1 : (cs[i].x + cs[i + 1].x) / 2]);
+          cur.segs.push({ x0, x1, cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy, letters });
         };
         for (let i = 0; i < cs.length; i++) if (END.test(cs[i].c)) {
           // "Mr." and "3.5" do not end a sentence
@@ -365,6 +379,8 @@
           const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
           // "Was" and "was" differ only in size. No quotes before it? Then it starts a new sentence.
           if (/^[wcovsxz]/.test(rest) && /[!?]/.test(cs[j - 1].c) && !/["“”]/.test(cur ? cur.text : '') && !/^(said|cried|called|whispered|shouted|sang|sighed|squeaked)\b/.test(rest)) { const c = cs.slice(j).find(c => c.c.trim()); c.c = c.c.toUpperCase(); }
+          // "moon. was round": a wide gap means that a hand lies on "It". Never join such pieces. No gap: the full stop was a comma.
+          else if (cs[j - 1].c === '.' && /[a-z]{3}$/.test(word) && (/^[a-z]/.test(rest) || !rest && more)) { const nx = cs.slice(j).find(c => c.c.trim()); if (nx && (nx.x - cs[j - 1].x) * l.w > l.h * 1.15) { flush(); hole = true; } else if (cur) cur.text = cur.text.replace(/\.(\s*)$/, ',$1'); continue; }
           else if (/^[a-z]/.test(rest) || (!rest && more)) continue; // “Boo!” said the owl.
           if (/[”」』]/.test(cs[j - 1].c) && !/[:：][“「『]/.test((cur ? cur.text : '')) && SAID.test(rest || (flat[k + 1] ? flat[k + 1].text : ''))) continue; // “快来！”它大喊。
           flush();
@@ -375,13 +391,14 @@
     }
     return out.map((s, i) => {
       const zh = (s.text.match(/[\u3400-\u9fff]/g) || []).length, en = (s.text.match(/[A-Za-z]+/g) || []).length;
-      return { id: i, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length - (zh >= en && zh ? 0 : odd(tidy(s.text, false)) * .6), segs: s.segs, cut: s.segs.some(g => [g.x0, g.x1].some(k => { const x = g.cx + (k - .5) * g.w * g.ux, y = g.cy + (k - .5) * g.w * g.uy; return x < W * .012 || x > W * .988 || y < H * .012 || y > H * .988; })) };
+      return { id: i, hole: s.hole, text: tidy(s.text, zh >= en), lang: zh >= en && zh ? 'zh' : 'en', conf: s.p.reduce((a, b) => a + b, 0) / s.p.length - (zh >= en && zh ? 0 : odd(tidy(s.text, false)) * .6), segs: s.segs, cut: s.segs.some(g => [g.x0, g.x1].some(k => { const x = g.cx + (k - .5) * g.w * g.ux, y = g.cy + (k - .5) * g.w * g.uy; return x < W * .012 || x > W * .988 || y < H * .012 || y > H * .988; })) };
     });
   }
   function tidy(t, zh) {
     t = t.replace(/\s+/g, ' ').trim();
     if (zh) return t.replace(/免子/g, '兔子').replace(/([，。])\1+/g, '$1').replace(/ (?=[\u3400-\u9fff，。！？])/g, '').replace(/,/g, '，').replace(/\?/g, '？').replace(/!/g, '！');
-    return spaced(respell(t)).replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
+    t = t.replace(/(^|[\s"“‘'(])[1l](?=(?: (?:am|was|have|had|will|can|can't|want|see|like|love|think|know|do|did)\b)|['’](?:m|ll|ve|d)\b)/g, '$1I'); // "1 am"
+    return regrow(spaced(respell(t))).replace(/[，、]/g, ',').replace(/。/g, '.').replace(/！/g, '!').replace(/？/g, '?').replace(/([,.!?;:])(?=[A-Za-z])/g, '$1 ');
   }
 
   // Which sentence is a point under (or on)? x,y in image pixels.
@@ -395,6 +412,21 @@
       const D = Math.max(0, Math.abs(v) - g.h * .5) + Math.abs(v - g.h * .35) * .3 + out * 1.5; if (D < bd) { bd = D; best = s; }
     }
     return best;
+  }
+  // The words of a sentence and where each one stands on the page: [{from, to, spots: [{g, x0, x1}]}]. The text may have been
+  // corrected after reading, so its letters are first matched with the letters that were seen.
+  const LETTER = /[A-Za-z0-9\u3400-\u9fff]/; let cutter = null;
+  function wordsOf(s) {
+    if (s.words && s.wordsFor === s.segs) return s.words; const seen = s.segs.flatMap(g => (g.letters || []).map(([c, x0, x1]) => ({ c: c.toLowerCase(), g, x0, x1 }))), A = []; [...s.text].reduce((at, c) => { if (LETTER.test(c)) A.push([c.toLowerCase(), at]); return at + c.length; }, 0);
+    const n = A.length, m = seen.length, T = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1)), at = new Map();
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) T[i][j] = A[i][0] === seen[j].c ? T[i + 1][j + 1] + 1 : Math.max(T[i + 1][j], T[i][j + 1]);
+    for (let i = 0, j = 0; i < n && j < m;) if (A[i][0] === seen[j].c) at.set(A[i++][1], seen[j++]); else if (n - i === m - j && T[i + 1][j + 1] === T[i][j]) at.set(A[i++][1], seen[j++]); else T[i + 1][j] >= T[i][j + 1] ? i++ : j++;
+    let list = [];
+    if (s.lang === 'zh') { if (cutter === null) cutter = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('zh', { granularity: 'word' }) : 0; list = cutter ? [...cutter.segment(s.text)].map(w => [w.index, w.index + w.segment.length]) : [...s.text].map((_, i) => [i, i + 1]); }
+    else list = [...s.text.matchAll(/\S+/g)].map(w => [w.index, w.index + w[0].length]);
+    s.wordsFor = s.segs; return s.words = list.filter(([a, b]) => LETTER.test(s.text.slice(a, b))).map(([from, to]) => {
+      const spots = []; for (let i = from; i < to; i++) { const p = at.get(i); if (!p) continue; const o = spots.find(o => o.g === p.g); if (o) { o.x0 = Math.min(o.x0, p.x0); o.x1 = Math.max(o.x1, p.x1); } else spots.push({ g: p.g, x0: p.x0, x1: p.x1 }); } return { from, to, spots };
+    });
   }
   // How alike are two texts, 0..1 (shared letter pairs, so one misread letter matters little)
   function alike(a, b) {
@@ -417,12 +449,14 @@
     while (i < n || j < m) if (i < n && j < m && k(A[i]) === k(B[j])) { flush(); out.push(A[i]); i++; j++; } else if (j >= m || (i < n && T[i + 1][j] >= T[i][j + 1])) onlyA.push(A[i++]); else onlyB.push(B[j++]);
     flush(); return out.join(' ');
   }
+  // Words that do not exist: a sentence with "turle" is the poorer look at one with "turtle"
+  const strange = t => known('the') ? (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 1 && !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length : 0;
   function merge(old, now) {
     const free = new Set(old); let same = 0, all = 0;
     const out = now.map(s => {
       let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
       all += s.text.length; if (!best) return s; same += s.text.length; free.delete(best);
-      const grew = s.text.length / best.text.length, better = s.cut !== best.cut ? best.cut : fuller(s.text, best.text) && s.conf > .8 || !fuller(best.text, s.text) && (grew > 1.04 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .05 : .01))); // cut: part of it is outside the picture
+      const grew = s.text.length / best.text.length, worse = strange(s.text) - strange(best.text), better = worse > 0 && grew < 1.2 ? false : worse < 0 && grew > .87 ? true : s.cut !== best.cut ? best.cut : fuller(s.text, best.text) && s.conf > .8 || !fuller(best.text, s.text) && (grew > 1.04 || (grew > .87 && best.conf < .95 && s.conf > best.conf + (grew < 1 ? .05 : .01))); // cut: part of it is outside the picture
       const bare = t => t.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, ''), whole = bare(best.text); // the old text had run two sentences together
       if (!better && grew < .87 && whole.includes(bare(s.text)) && now.some(o => o !== s && bare(o.text).length > 1 && whole.includes(bare(o.text)))) return s;
       if (s.lang === 'en' && best.lang === 'en' && !s.cut && !best.cut && s.conf > .8 && best.conf > .8) { const t = better ? blend(s.text, best.text) : blend(best.text, s.text); if (t !== (better ? s : best).text) return { ...s, text: t, conf: Math.max(s.conf, best.conf) }; }
@@ -442,5 +476,5 @@
     const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
   }
-  root.OCR = { alike, blend, merge, pieces, isPinyin, create, sentences, hit };
+  root.OCR = { wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit };
 })(typeof self !== 'undefined' ? self : globalThis);

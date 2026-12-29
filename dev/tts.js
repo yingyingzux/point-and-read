@@ -149,7 +149,32 @@
     for (let i = 0; i < o.length; i++) { o[i] *= g; pk = Math.max(pk, Math.abs(o[i])); }
     const lim = pk > 0.9 ? 0.9 / pk : 1, f = rate * 0.02 | 0;
     for (let i = 0; i < o.length; i++) o[i] *= lim * Math.min(1, i / f, (o.length - 1 - i) / f);
-    return o;
+    o.start = a; return o;
+  }
+
+  // ---------- When is each word heard? ----------
+  // The voices know how long they hold every sound. who[i]: the place in the text that sound i belongs to (or -1), long[i]: its length in samples.
+  // Gives [[place in the text, second], ...].
+  function times(who, long, start, rate) {
+    const got = []; let at = 0, last = -1;
+    who.forEach((w, i) => { if (w >= 0 && w !== last) { got.push([w, at]); last = w; } at += long[i]; });
+    return got.map(([w, t]) => [w, +Math.max(0, (t - start) / rate).toFixed(3)]);
+  }
+  // Where the words of an English text begin, shared out over n spoken words (espeak sometimes says two words as one: "of the").
+  function wordPlaces(text, n) { const w = [...text.matchAll(/[A-Za-z0-9][A-Za-z0-9'’-]*/g)].map(m => m.index); return Array.from({ length: n }, (_, i) => w[n === w.length ? i : Math.min(w.length - 1, Math.round(i * w.length / n))]); }
+  // The Chinese model's own lengths do not match what is heard, so share the sounding time out over the syllables:
+  // light ones are short, the last before a pause is long, and silence belongs to nobody. said: [{at, light, last}]
+  function shared(pcm, rate, said) {
+    const n = rate * .01 | 0, N = pcm.length / n | 0, loud = []; let pk = 0; for (const v of pcm) pk = Math.max(pk, Math.abs(v)); let run = 0;
+    for (let i = 0; i < N; i++) { let e = 0; for (let j = i * n; j < i * n + n; j++) e += pcm[j] * pcm[j]; loud.push(Math.sqrt(e / n) > pk * .03); }
+    for (let i = 0; i < N; i++) if (loud[i]) { if (run && run < 6) loud.fill(true, i - run, i); run = 0; } else run++; // a short gap is part of a consonant
+    const parts = []; for (let i = 0; i < N;) { if (!loud[i]) { i++; continue; } let j = i; while (j < N && loud[j]) j++; parts.push([i, j]); i = j; }
+    const weight = x => (x.light ? .75 : 1) * (x.last ? 1.25 : 1), groups = [[]]; for (const x of said) { groups[groups.length - 1].push(x); if (x.last) groups.push([]); } if (!groups[groups.length - 1].length) groups.pop();
+    const place = (list, spans) => { const all = spans.reduce((s, [a, b]) => s + b - a, 0), sum = list.reduce((s, x) => s + weight(x), 0); let c = 0; return list.map(x => { let t = c / sum * all; c += weight(x); for (const [a, b] of spans) { if (t < b - a) return [x.at, +((a + t) * n / rate).toFixed(3)]; t -= b - a; } return [x.at, +(spans[spans.length - 1][1] * n / rate).toFixed(3)]; }); };
+    if (!parts.length || !said.length) return null;
+    // More gaps than commas? Then the longest gaps are the commas.
+    while (parts.length > groups.length) { let k = 1; for (let i = 2; i < parts.length; i++) if (parts[i][0] - parts[i - 1][1] < parts[k][0] - parts[k - 1][1]) k = i; parts[k - 1][1] = parts[k][1]; parts.splice(k, 1); }
+    return parts.length === groups.length ? groups.flatMap((g, k) => place(g, [parts[k]])) : place(said, parts);
   }
 
   // Slower speech without stammering: this voice repeats syllables when asked to speak slowly (轻轻地 -> 轻轻轻地).
@@ -174,7 +199,7 @@
     const T = parseTokens(await env.load(cfg.tokens));
     const am = await ort.InferenceSession.create(await env.load(cfg.model), so);
     const voc = await ort.InferenceSession.create(await env.load(cfg.vocoder), so);
-    let marks = [];
+    let marks = [], said = [];
     async function ids(text, lang) {
       marks = [];
       const chunks = [];
@@ -184,11 +209,12 @@
           chunks.push([...s, c.punct].filter(ch => ch in T).map(ch => T[ch]));
         }
       } else {
-        let u = chineseUnits(cfg.groups ? groups(text) : text, env.PP); marks = u.filter((x, i) => x.punct && i < u.length - 1).map(x => x.punct === SOFT); u.forEach(x => { if (x.punct === SOFT) x.punct = ','; }); if (cfg.sandhi) u = sandhi(u);
-        let cur = [];
+        let u = chineseUnits(cfg.groups ? groups(text) : text, env.PP); marks = u.filter((x, i) => x.punct && i < u.length - 1).map(x => x.punct === SOFT); u.forEach(x => { if (x.punct === SOFT) { x.punct = ','; x.soft = true; } }); if (cfg.sandhi) u = sandhi(u);
+        let cur = [], from = 0; said = [];
         for (const x of u) {
-          if (x.py) { const k = x.py in T ? x.py : x.py.replace('5', '') in T ? x.py.replace('5', '') : null; if (k) cur.push(T[k]); else console.warn('no token', x.py); }
-          else if (x.punct in T) cur.push(T[x.punct]);
+          const here = x.ch ? text.indexOf(x.ch, from) : -1; if (here >= 0) from = here + x.ch.length;
+          if (x.py) { const k = x.py in T ? x.py : x.py.replace('5', '') in T ? x.py.replace('5', '') : null; if (k) { cur.push(T[k]); said.push({ at: here >= 0 ? here : from, light: /5$/.test(x.py), last: false }); } else console.warn('no token', x.py); }
+          else if (x.punct in T) { cur.push(T[x.punct]); if (said.length && !x.soft) said[said.length - 1].last = true; }
         }
         chunks.push(cur);
       }
@@ -203,7 +229,7 @@
         const x = await ids(text, lang);
         const pace = cfg.pace || slow; let { mel } = await am.run({ x: new ort.Tensor('int64', i64(x), [1, x.length]), x_length: new ort.Tensor('int64', i64([x.length]), [1]), noise_scale: new ort.Tensor('float32', [cfg.noise ?? 0.667], [1]), length_scale: new ort.Tensor('float32', [pace], [1]) }); mel = stretch(ort, mel, slow / pace);
         const r = await voc.run({ mels: mel });
-        return finish(tighten(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate, marks), cfg.rate);
+        const pcm = finish(tighten(istft(r.mag.data, r.x.data, r.y.data, mel.dims[2]), cfg.rate, marks), cfg.rate); if (lang === 'zh') pcm.times = shared(pcm, cfg.rate, said); return pcm;
       }
     };
   }
@@ -234,10 +260,11 @@
     return {
       rate: 24000,
       async speak(text, lang, slow = 1) {
-        const ids = [0]; (await ipaChunks(text, env.phonemize)).forEach((c, i) => { if (i) ids.push(T[' ']); for (const ch of c.ipa + (c.punct || '')) if (ch in T) ids.push(T[ch]); }); ids.push(10, 0);
+        const ids = [0], word = [-1], chunks = await ipaChunks(text, env.phonemize), places = wordPlaces(text, chunks.reduce((n, c) => n + c.ipa.split(/\s+/).length, 0)); let w = -1;
+        chunks.forEach((c, i) => { if (i) { ids.push(T[' ']); word.push(-1); } let fresh = true; for (const ch of c.ipa) { if (/\s/.test(ch)) fresh = true; else if (fresh) { w++; fresh = false; } if (ch in T) { ids.push(T[ch]); word.push(/\s/.test(ch) ? -1 : places[w] ?? -1); } } if (c.punct in T) { ids.push(T[c.punct]); word.push(-1); } }); ids.push(10, 0); word.push(-1, -1);
         const at = Math.min(399, text.length) * 256;
         const r = await m.run({ input_ids: new ort.Tensor('int64', i64(ids), [1, ids.length]), style: new ort.Tensor('float32', style.slice(at, at + 256), [1, 256]), speed: new ort.Tensor('float32', [cfg.speed / slow], [1]) });
-        return finish(r[m.outputNames[0]].data, 24000);
+        const pcm = finish(r[m.outputNames[0]].data, 24000), d = r.duration; if (d && d.data.length === word.length) pcm.times = times(word, [...d.data].map(f => Number(f) * 600), pcm.start, 24000); return pcm;
       }
     };
   }
