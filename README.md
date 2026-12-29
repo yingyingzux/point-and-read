@@ -1,13 +1,19 @@
-# Point and Read 点读
+# 点读 Point and Read
 
-Point at a sentence in a picture book and hear it read aloud, in English or Mandarin.
+点读绘本，点读招牌，中文和英文都可以。手指放在句子下面，或者点屏幕上的句子，就能听到朗读。
+Point at a sentence in a picture book or on a sign, or tap it on the screen, and hear it read aloud, in Chinese or English.
+
+**打开就能用 Try it: https://x.yingyingz.com/point-and-read/**
+
+<img src="media/demo.gif" width="300" alt="点读朗读中文和英文样页，读到哪个字，哪个字就亮起来">
+
 Reading, finger tracking and speech all run on the phone or iPad. No account, no AI service, and no pictures or sound leave the device.
 On x.yingyingz.com, Google Analytics counts visits; it gets no pictures, sound or book text. Copies on other websites do not count anything.
 
 - `docs/` is the finished web app, ready to be served from any web folder over https.
 - `dev/` holds the source and test scripts. The scripts use paths from the machine they were written on.
 
-把手指放在绘本的句子下面，就能听到朗读，支持英文和中文。全部在手机或 iPad 上运行，画面和声音不会上传。
+全部在手机或 iPad 上运行，画面和声音不会上传。
 
 Built with PP-OCRv5 and MediaPipe (Apache 2.0), ONNX Runtime Web and pinyin-pro (MIT), espeak-ng (GPL 3), and the two voices below.
 
