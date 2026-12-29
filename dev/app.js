@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 17, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 18, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -453,7 +453,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v18')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v19')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; $('size').hidden = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     if ($('home').hidden === false) { $('size').hidden = false; $('size').textContent = ZH ? '第一次要下载 ' + await megabytes() + ' MB，请连 Wi-Fi' : 'First time: ' + await megabytes() + ' MB, please use Wi-Fi'; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
