@@ -64,7 +64,9 @@ const jobs = {
   async reader() { const t = performance.now(); await makeRoom([384, 256]); reader = reader || await OCR.create({ ort, load, opts }); return { ms: performance.now() - t, ...memory() }; },
   async read(m) {
     const img = { data: new Uint8ClampedArray(m.buf), width: m.width, height: m.height };
-    const r = await reader.read(img, m.side || 960);
+    const tell = l => { if (l.conf > .75 && (/[\u3400-\u9fff]/.test(l.text) || /[A-Za-z]{2}/.test(l.text) && !/[à-ǿ]/i.test(l.text))) postMessage({ line: { cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy }, turn: m.turn }); };
+    const r = await reader.read(img, m.side || 960, tell, async () => { await breath(); return halted === m.turn; });
+    if (r.stopped) return { stopped: true, ms: r.ms };
     return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
   },
   // Does reading still work? Read one word drawn here. No drawing in this browser: nothing to say against it.
@@ -78,6 +80,8 @@ const jobs = {
     return { pcm, times: pcm.times || null, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate, ...memory() };
   }
 };
+// A read can be called off: the page has been turned meanwhile. Between two lines the worker takes a breath, so that it can hear that.
+let halted = null; const pipe = new MessageChannel(), waiting = []; pipe.port1.onmessage = () => waiting.shift()(); const breath = () => new Promise(ok => { waiting.push(ok); pipe.port2.postMessage(0); });
 let chain = Promise.resolve();
-onmessage = ({ data: m }) => { chain = chain.then(async () => { try { const r = await jobs[m.job](m); postMessage({ id: m.id, ok: r }, r && r.pcm ? [r.pcm.buffer] : []); } catch (e) { postMessage({ id: m.id, error: String(e && e.message || e) }); } }); };
+onmessage = ({ data: m }) => { if (m.halt) { halted = m.halt; return; } chain = chain.then(async () => { try { const r = await jobs[m.job](m); postMessage({ id: m.id, ok: r }, r && r.pcm ? [r.pcm.buffer] : []); } catch (e) { postMessage({ id: m.id, error: String(e && e.message || e) }); } }); };
 addEventListener('unhandledrejection', e => postMessage({ note: String(e.reason && e.reason.message || e.reason) }));

@@ -112,8 +112,9 @@ const jobs = {
     const ref = now && now.ref;
     if (now) {
       const a = TRACK.follow(now, cur, step), same = a.score > .5 && m.boxes && m.boxes.length ? TRACK.same(ref, cur, a.H, m.boxes, W, H) : 1; out.track = { H: a.H, score: a.score, seen: a.seen, same, step: step ? step.score : 0 };
-      if (next) TRACK.follow(next, cur, step);
+      
     }
+    if (next && !m.full) { const n = TRACK.follow(next, cur, step); out.next = { H: n.H, score: n.score }; } // the picture that is being read right now
     if (m.full) { if (m.fresh) { now = TRACK.start(cur); next = null; } else next = TRACK.start(cur); out.track = null; }
     const t2 = performance.now(); if (hand && !m.full && !m.brief) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there;
       // Nothing lies on the page: no need to search for a hand every time.

@@ -259,13 +259,15 @@
     }
     const mean = ch => ch.reduce((s, c) => s + c.p, 0) / (ch.length || 1), worth = ch => ch.reduce((s, c) => s + (HAN.test(c.c) ? c.p - .5 : c.p < .5 || /[a-z]/i.test(c.c) ? -.2 : 0), 0); // sure characters count, unsure ones count against
     return {
-      async read(img, side = 960, onLine) {
+      // onLine hears of every line as it is read. quit, if given, is asked between the lines: true stops the work.
+      async read(img, side = 960, onLine, quit) {
         const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
         const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
         bs.sort((a, b) => b.h - a.h); let skipped = 0, vain = 0, tries = 0, fits = 0, print = null; const chinese = []; // fits: the height of a frame that held characters only. print: how small and how far above its line the pinyin is
         for (let b of bs) {
+          if (quit && await quit()) return { stopped: true, lines: [], skipped: 0, tries, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
           if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
           if (print && b.h < print.h * 1.3 && chinese.some(c => { const x = b.cx - c.cx, y = b.cy - c.cy, v = x * c.uy - y * c.ux; return v > 0 && v < print.v * 1.25 && Math.abs(x * c.ux + y * c.uy) < (b.w + c.w) / 2; })) { skipped++; continue; }
@@ -303,7 +305,7 @@
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
           const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) { const v = Math.min(...chinese.filter(c => above(line, { ...c, h: Math.max(c.h, raw.h * 1.2) })).map(c => (line.cx - c.cx) * c.uy - (line.cy - c.cy) * c.ux)); if (toned(line.text) && Number.isFinite(v)) print = { h: Math.max(print ? print.h : 0, raw.h), v: Math.max(print ? print.v : 0, v) }; }
           lines.push(line); if (!b.lone && b.h > 50 && /^[A-Z]{2}/i.test(line.text)) { const one = loneLetter(img, b); if (one) bs.push({ ...one, lone: true }); }
-          onLine && onLine(lines.length, bs.length);
+          onLine && onLine(line);
         }
         if (print || fits) for (const l of lines) l.ruby = true;
         return { lines, skipped, tries, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
@@ -481,6 +483,9 @@
   // Long sentences are spoken in pieces, so the voice can start before the whole sentence is ready.
   // soon: the voice is wanted now, so a long English sentence is also cut where a reader could take a breath.
   function pieces(text, lang, soon) {
+    if (soon && lang === 'zh') { // "有一天，" is enough to begin with
+      const all = pieces(text, lang), m = /^(.*?[，,；;：:]["”’]?)(.+)$/.exec(all[0]), n = t => (t.match(/[\u3400-\u9fff]/g) || []).length; return m && n(m[1]) > 1 && n(m[2]) > 2 ? [m[1].trim(), m[2].trim(), ...all.slice(1)] : all;
+    }
     if (soon && lang === 'en') {
       const all = pieces(text, lang), w = all[0].split(' '), JOIN = /^(and|but|that|when|while|who|because|so|if|as|until|where|then)$/i, PREP = /^(of|to|in|on|at|with|for|from|into|under|over)$/i; let at = 0, best = 9; if (w.length < 8) return all;
       for (let i = 3; i <= w.length - 3; i++) { const v = Math.abs(i - 5) - (JOIN.test(w[i]) ? 4 : PREP.test(w[i]) && !PREP.test(w[i - 1]) && !/^(a|an|and|the|was|is|are|were)$/i.test(w[i - 1]) ? 2 : -9); if (v < best) { best = v; at = i; } }
