@@ -15,6 +15,8 @@ function pixels(name, pic, w, h, flip) {
   const c = canvases[name] = canvases[name] || newCanvas(w, h); if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   const x = c.getContext('2d', { willReadFrequently: true }); x.setTransform(flip ? -1 : 1, 0, 0, flip ? -1 : 1, flip ? w : 0, flip ? h : 0); x.drawImage(pic, 0, 0, w, h); return x.getImageData(0, 0, w, h);
 }
+// A phone short of memory can hand back an empty picture without any error. Reading that would find a page without words.
+function blank(d) { let lo = 255, hi = 0; for (let i = 1, n = Math.max(4, (d.length / 4e4 | 0) * 4); i < d.length; i += n) { const v = d[i]; if (v < lo) lo = v; if (v > hi) hi = v; } return hi - lo < 8; }
 // a quarter of the size, averaged
 function quarter(img) {
   const w = img.width >> 2, h = img.height >> 2, s = img.data, d = new Uint8ClampedArray(w * h * 4), W = img.width;
@@ -104,7 +106,7 @@ const jobs = {
   look(m) {
     const t0 = performance.now(), { pic, flip } = m, W = m.W || pic.width, H = m.H || pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
     const img = pixels('small', pic, w, h, flip), t1 = performance.now(), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), light: cur[0].g.reduce((s, v) => s + v, 0) / cur[0].g.length, track: null }; let full = null; cur.img = small;
-    if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; }
+    if (m.full) { let d = pixels('full', pic, W, H, flip).data; if (blank(d) && !blank(img.data)) { delete canvases.full; d = pixels('full', pic, W, H, flip).data; out.blank = blank(d) ? 2 : 1; } full = d.buffer; } // 1: the second try helped
     pic.close && pic.close();
     const step = prev && prev[0].w === cur[0].w ? TRACK.align(prev, cur, I3) : null; out.move = step ? TRACK.shift(step.H) : 1; prev = cur;
     const ref = now && now.ref;

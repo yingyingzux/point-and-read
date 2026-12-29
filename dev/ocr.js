@@ -231,6 +231,15 @@
     }
     return best || w;
   }
+  // Small, tight print loses several spaces at once: "funandenjoy", "storywithyour". Cut into the fewest and longest known words.
+  function cutUp(w) {
+    const k = w.toLowerCase(), n = k.length; if (n < 8 || known(k) || NAMES.test(k)) return w; const best = Array(n + 1).fill(null); best[0] = [0, []];
+    for (let j = 1; j <= n; j++) for (let i = Math.max(0, j - 14); i < j; i++) if (best[i]) {
+      const p = k.slice(i, j), small = SMALL.test(p) && p !== 'i'; if (!small && !(p.length > 2 && real.has(p))) continue;
+      const cost = best[i][0] + (small ? 1.6 : p.length === 3 ? 2.2 : 1.7) - p.length * .02; if (!best[j] || cost < best[j][0]) best[j] = [cost, [...best[i][1], w.slice(i, j)]];
+    }
+    const b = best[n] && best[n][1]; return b && b.length < 6 && b.some(p => p.length > 3) && b.every((p, i) => p.length > 1 || i) ? b.join(' ') : w;
+  }
   function known(w) { if (!root.WORDS || !root.WORDS.real) return false; if (!real) { real = unpack(root.WORDS.real); rare = unpack(root.WORDS.rare); } return real.has(w) || rare.has(w); }
   // "turle" -> "turtle": one letter was not seen. Only when exactly one common word fits.
   const regrow = t => !known('the') ? t : t.replace(/[a-z]{5,}/g, (w, i) => {
@@ -239,7 +248,7 @@
   });
   // How much of an English text is not words at all? Blurred print gives "coar ol many coiors", often with full confidence.
   function odd(t) { if (!known('the')) return 0; const w = (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 2), bad = w.filter(x => !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length; return bad > 1 ? bad / w.length : 0; }
-  const spaced = t => { if (!known('the')) return t; return t.replace(/([a-z]in['’])(?=[a-z]{2})/g, '$1 ').replace(/[A-Za-z]{3,}(?!['’A-Za-z])/g, (w, i) => /['’]/.test(t[i - 1] || '') || /[A-Z]/.test(w.slice(1)) || (/^[A-Z]/.test(w) && w[0] !== 'I' && !/^(To|In|On|At|And|But|For|With|As|So|Of)(the|my|his|her|a|in|on|it|he|she|you|we)$/.test(w)) ? w : unglue(w)); };
+  const spaced = t => { if (!known('the')) return t; return t.replace(/([a-z]in['’])(?=[a-z]{2})/g, '$1 ').replace(/[A-Za-z]{3,}(?!['’A-Za-z])/g, (w, i) => /['’]/.test(t[i - 1] || '') || /[A-Z]/.test(w.slice(1)) || (/^[A-Z]/.test(w) && w[0] !== 'I' && !/^(To|In|On|At|And|But|For|With|As|So|Of)(the|my|his|her|a|in|on|it|he|she|you|we)$/.test(w)) ? /^A[A-Z]{3,}$/.test(w) && !known(w.toLowerCase()) && real.has(w.slice(1).toLowerCase()) ? 'A ' + w.slice(1) : /^[A-Z]{8,}$/.test(w) ? cutUp(w) : w : (u => u === w ? cutUp(w) : u)(unglue(w))); };
 
   async function create({ ort, load, opts }) {
     const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
@@ -360,6 +369,10 @@
       const flat = rows.flat().filter(l => l.chars.length);
       flat.forEach((l, i) => { if (i && !b.mixed) { const p = flat[i - 1].chars, two = [...p.slice(-2), ...l.chars.slice(0, 2)]; if (two.every(c => c.alt)) mend(two); } }); // a word split over two lines
       for (const [k, l] of flat.entries()) {
+        // A dot in front of a line starts a point of a list, and a line in capitals above a text is its heading: neither runs on from the line before.
+        const said = l.chars.map(c => c.c).join(''), dot = /^\s*[•·●▪■◦‣]\s*(?=\S)/.exec(said), up = k && !b.mixed && flat.length > 3 && flat[k - 1].chars.map(c => c.c).join('').trim();
+        if (dot && k) flush(); if (dot && dot[0].length < l.chars.length) l.chars = l.chars.slice(dot[0].length);
+        else if (up && /^[^a-z\u3400-\u9fff]*$/.test(up) && (up.match(/[A-Z]{2,}/g) || []).length > 1 && /^["“]?([A-Z][a-z]*)( [A-Za-z'’,]+){3}/.test(said.trim()) && /[a-z]{2}/.test(said)) flush();
         const cs = l.chars, more = flat[k + 1] && /^[a-z]/.test(flat[k + 1].chars[0].c); let from = 0;
         if (b.mixed && flat[k + 1] && cs.length > 1 && cs[cs.length - 1].c === '.' && (l.text.match(/[A-Z]/g) || []).length > l.text.length * .5) cs[cs.length - 1].c = ','; // a title goes on over its lines
         cs.forEach((c, i) => { if (/[!:|]/.test(c.c) && cs[i - 1] && cs[i + 1] && /[A-Z]/.test(cs[i - 1].c) && /[A-Z]/.test(cs[i + 1].c)) c.c = 'I'; }); // D!NOSAUR
@@ -452,6 +465,7 @@
   // Words that do not exist: a sentence with "turle" is the poorer look at one with "turtle"
   const strange = t => known('the') ? (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 1 && !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length : 0;
   function merge(old, now) {
+    if (!now.length) return null; // a look that found nothing says nothing about the page
     const free = new Set(old); let same = 0, all = 0;
     const out = now.map(s => {
       let best = null, bs = .55; for (const o of free) { const v = alike(o.text, s.text); if (v > bs) { bs = v; best = o; } }
@@ -476,5 +490,5 @@
     const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
   }
-  root.OCR = { wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit };
+  root.OCR = { spaced, wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit };
 })(typeof self !== 'undefined' ? self : globalThis);

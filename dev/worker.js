@@ -67,6 +67,11 @@ const jobs = {
     const r = await reader.read(img, m.side || 960);
     return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
   },
+  // Does reading still work? Read one word drawn here. No drawing in this browser: nothing to say against it.
+  async check() {
+    let img; try { const c = new OffscreenCanvas(320, 128), x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 320, 128); x.fillStyle = '#111'; x.font = '56px sans-serif'; x.fillText('HELLO', 60, 84); img = x.getImageData(0, 0, 320, 128); } catch (e) { return { well: true }; }
+    const r = await reader.read(img, 320); return { well: r.lines.some(l => /[A-Z]{3}/i.test(l.text)) };
+  },
   async voice(m) { const t = performance.now(); await makeRoom([768, 512]); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t, ...memory() }; },
   async speak(m) {
     const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, m.slow || SLOW);

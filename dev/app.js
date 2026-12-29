@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 18, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 19, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -93,7 +93,8 @@ let light = 128, movedAt = 0, jumped = false;
 const restMood = () => {
   if (stuck) return mood(stuck);
   const now = performance.now(), dark = light < 34, short = badAt && now - badAt < 1500; // the page is often back at once
-  mood(active && making || !readerOk || page && page.sentences.length && !voiceOk ? 'wait' : !page ? dark ? 'dark' : busy ? 'look' : 'book' : lost ? short ? page.sentences.length ? 'point' : 'look' : now - badAt < 5000 ? 'look' : dark ? 'dark' : 'book' : page.sentences.length ? 'point' : dark ? 'dark' : 'near');
+  if (active && playing) return mood('talk');
+  mood(active || !readerOk || page && page.sentences.length && !voiceOk ? 'wait' : !page ? dark ? 'dark' : busy ? 'look' : 'book' : lost ? short ? page.sentences.length ? 'point' : 'look' : now - badAt < 5000 ? 'look' : dark ? 'dark' : 'book' : page.sentences.length ? 'point' : dark ? 'dark' : 'near');
 };
 function show(play) { $('home').hidden = play; $('play').hidden = !play; grown(false); $('nocam').hidden = true; if (play) $('play').removeAttribute('data-room'); dirty = true; }
 const grown = open => { $('parents').hidden = !open; for (const id of ['home', 'play', 'gear', 'stop']) $(id).inert = open; };
@@ -168,11 +169,14 @@ function draw(now = performance.now()) {
     // An empty layer is taken away: mixing it with the live picture costs power even when nothing is on it.
   const lit = marksUp > .02 && want.some(s => s.glow > .02); view.style.visibility = lit ? '' : 'hidden'; top2.style.visibility = lit || ring && ringUp > .02 || marksUp > .02 && calmUp > .02 && want.length ? '' : 'hidden';
   if (marksUp > .02 && want.some(s => s.segs.some(g => g.line === undefined))) lineUnder(want);
+  // Rows so close that a line would cross the next one: then the sentences get a pale wash, so that every row shows that it was read.
+  const tight = s => s.segs.some(o => !o.line), wash = want.filter(tight).length > want.length * .3;
   if (marksUp > .02) for (const s of want) {
-    const glow = s.glow || 0; for (const g of s.segs) {
+    const glow = s.glow || 0, plain = wash || tight(s), night = s.segs.filter(o => o.dark).length * 2 > s.segs.length; for (const g of s.segs) {
       const m = Math.min(g.h * .1, g.w * .02);
       if (glow > .02) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,208,40,${(g.dark ? .42 : .68) * glow * marksUp})`; shape(c, g, g.x0, g.x1, -.46, .46, g.x0 > 0 || g.x1 < 1 ? 0 : m, .3, W, H, k); }
-      if (glow < .98 && g.line) { tx.fillStyle = `rgba(12,132,146,${.5 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, .5 - g.line / 2, .5 + g.line / 2, g.x0 > 0 || g.x1 < 1 ? -g.h * .1 : 0, .5, W, H, k); }
+      if (glow < .98 && plain) { tx.fillStyle = night ? `rgba(120,220,230,${.2 * (1 - glow) * marksUp * calmUp})` : `rgba(0,150,170,${.17 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, -.4, .4, g.x0 > 0 || g.x1 < 1 ? -g.h * .08 : 0, .3, W, H, k); }
+      else if (glow < .98 && g.line) { tx.fillStyle = `rgba(12,132,146,${.5 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, .5 - g.line / 2, .5 + g.line / 2, g.x0 > 0 || g.x1 < 1 ? -g.h * .1 : 0, .5, W, H, k); }
     }
     if (s === active && word && speaking && speaking.s === s) for (const { g, x0, x1 } of word.spots) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,140,0,${(g.dark ? .45 : .75) * marksUp})`; shape(c, g, x0, x1, -.5, .5, g.h * .03, .28, W, H, k); tx.fillStyle = `rgba(232,72,85,${marksUp})`; shape(tx, g, x0, x1, .47, .58, 0, .5, W, H, k); }
   }
@@ -199,14 +203,25 @@ async function snap(more = {}) {
 const work = { look: 0, read: 0, voice: 0, looks: 0, since: 0 }; // milliseconds of work since the camera opened: what makes a phone warm
 const spent = []; // milliseconds per look: copy the picture, shrink it, follow the page, find the finger, all together
 const sounds = new Map(); // speech already made, by voice and text
+// Several looks in a row without a word, though pages were read before: is it the page, or did the reading itself break? Then start it anew.
+let voids = 0, checkedAt = -1e9;
+async function checkReader() {
+  if (performance.now() - checkedAt < 6e4) return; checkedAt = performance.now(); const w = readerW;
+  const ok = await Promise.race([w.call('check').then(r => r.well, () => false), sleep(15e3).then(() => false)]); if (w !== readerW || ok) return;
+  log.revived = (log.revived || 0) + 1; w.end(); busy = false; gen++; const n = readerW = makeWorker(progress); try { await n.call('reader'); } catch (e) { if (readerW === n) broke(e, 'reading'); }
+}
 async function readPage(since, quiet, handThere, uncovered) {
   if (busy || !src || !readerW) return; busy = true; const my = ++gen;
   if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); } else if (lost && !playing && !making) mood('look');
   try {
-    const { full: buf, W, H } = await snap({ full: true, fresh: !quiet }); if (my !== gen) return; if (!quiet) { M = STILL; seenAt.length = 0; lost = jumped = false; steady = true; } dirty = true;
+    const { full: buf, W, H, blank } = await snap({ full: true, fresh: !quiet }); if (my !== gen) return; if (!quiet) { M = STILL; seenAt.length = 0; lost = jumped = false; steady = true; } dirty = true;
     const r = await readerW.call('read', { buf, width: W, height: H }, [buf]), ready = performance.now() - since; work.read += r.ms.total;
     if (my !== gen) return;
     const old = page, was = old && old.sentences.map(s => s.text).join(); let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
+    if (r.sentences.length) voids = 0; else { voids++; log.empty = [...(log.empty || []).slice(-7), [blank || 0, r.lines, Math.round(light), lost ? 1 : 0]]; if (voids === 3 && log.reads.length) checkReader(); }
+    // A look that finds no words at all does not take a known page away. The camera moved, the light changed, or the phone gave an empty picture.
+    // Only when the page has been out of sight for several looks, and nothing is being read aloud, is it really gone.
+    if (quiet && old && old.sentences.length && !r.sentences.length) { old.none = (old.none || 0) + 1; old.at = performance.now(); if (!lost) old.looks++; if (!lost || active || old.none < 5) return; }
     if (quiet) {
       const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1), other = !m && found.some(s => s.conf > .92 && s.text.replace(/[^A-Za-z\u3400-\u9fff]/g, '').length > (s.lang === 'zh' ? 5 : 12)); // one long sentence read clearly, and not from the old page: it is a new page
       if (!m && !other && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
@@ -271,7 +286,7 @@ async function speak(s, restAt, how, onend) {
   prepare(page); // the parts still missing are made while the first is heard
   let read = 0; for (let i = 0; i < parts.length; i++) {
     while (!soundOf(s, i)) { if (my !== turn) return; if (s.bad) { s.bad = false; return sorry(s.lang); } const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
-    if (my !== turn) return; if (!i) { making = false; mood('talk'); say('Reading aloud: ' + s.text); }
+    if (my !== turn) return; mood('talk'); if (!i) { making = false; say('Reading aloud: ' + s.text); }
     const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); const from = Math.max(0, s.text.indexOf(parts[i], read)); read = from + parts[i].length; speaking = { s, from, times: a.times }; if (!await play(a.pcm, a.rate, ended)) return;
     if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
     await end; if (my !== turn) return;
@@ -359,12 +374,12 @@ function digest(r) {
   if (!playing && !busy && now > sayUntil) restMood();
   if (src === video && !busy) {
     // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
-    if (badAt && now - badAt > (noHand ? 350 : 900) && now - page.at > (page.sentences.length ? 700 : 1200) && (clear || now - badAt > 900)) return void readPage(now, true, !noHand);
+    if (badAt && now - badAt > (noHand ? 350 : 900) && now - page.at > (page.none || !page.sentences.length ? Math.min(5000, 1200 * (page.none || 1)) : 700) && (!making || now - badAt > 2500) && (clear || now - badAt > 900)) return void readPage(now, true, !noHand);
     // A hand that was there when the page was read has left: what it hid can be read now.
     // Was no hand there then? Then the new thing on the page is most likely a hand that is not recognised yet. Reading now would make it part of the page.
-    if (!r.covered || !noHand || !calm) changedAt = now; else if (good && clear && !playing && page.looks < 6 && now - changedAt > (page.handThere ? 700 : 3000)) return void readPage(now, true, false, true);
+    if (!r.covered || !noHand || !calm) changedAt = now; else if (good && clear && !playing && !active && page.looks < 6 && now - changedAt > (page.handThere ? 700 : 3000)) return void readPage(now, true, false, true);
     // 5. read again quietly when a hand was covering the page, or new parts came into view
-    if (good && clear && !p && !playing && page.looks < 6 && now - page.at > (page.looks < 2 ? 250 : 1500) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || (!r.covered && page.looks < (page.unsure ? 3 : 2)))) return void readPage(now, true, !noHand);
+    if (good && clear && !p && !playing && !active && (page.looks < 6 || !page.sentences.length) && now - page.at > (page.looks < 2 ? 250 : page.looks < 4 ? 1500 : page.sentences.length ? 1500 : 4000) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || (!r.covered && page.looks < (page.unsure ? 3 : 2)))) return void readPage(now, true, !noHand);
   }
   if (r.brief) return; if (p && !lost && !jumped) point(p, W, H, now); else if (!p) away(now);
 }
@@ -453,7 +468,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v19')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v20')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; $('size').hidden = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     if ($('home').hidden === false) { $('size').hidden = false; $('size').textContent = ZH ? '第一次要下载 ' + await megabytes() + ' MB，请连 Wi-Fi' : 'First time: ' + await megabytes() + ' MB, please use Wi-Fi'; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
@@ -474,7 +489,7 @@ function report() {
 // Where a problem goes: a message to whoever shared the app, or a public note on GitHub.
 $('copy').onclick = async () => { report(); try { await navigator.clipboard.writeText($('results').value); $('copied').textContent = ZH ? '已复制。' : 'Copied.'; } catch (e) { $('results').focus(); $('results').select(); $('copied').textContent = ZH ? '按住上面的字，选“拷贝”。' : 'Press the text and choose Copy.'; } };
 // The facts that help to find a fault, short enough for an email link or a web address.
-const facts = more => JSON.stringify({ work: worked(), version: VERSION, device: log.device, speed: log.speed, make: log.make, errors: log.errors.slice(-6), prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
+const facts = more => JSON.stringify({ work: worked(), version: VERSION, device: log.device, speed: log.speed, make: log.make, errors: log.errors.slice(-6), empty: log.empty, revived: log.revived, prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
 // An email to the maker, whoever passed the app on. A plain link, so it works on every phone and computer.
 // The filled-in link never goes into the page, so visit counting cannot see the record or the book's words.
 const leave = (e, url, tab) => { e.preventDefault(); tab ? open(url, '_blank', 'noopener') : location.href = url; };
