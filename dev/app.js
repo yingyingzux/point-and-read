@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 16, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 17, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -152,7 +152,8 @@ function wordNow() {
 }
 let word = null;
 function draw(now = performance.now()) {
-  requestAnimationFrame(draw); const dt = Math.min(100, now - drawAt || 16); drawAt = now; if (!src) return; const [W, H] = size(), f = $('frame'); if (!W || !f.clientWidth) return;
+  requestAnimationFrame(draw); if (now - drawAt < 30) return; // thirty times a second is smooth enough, and half the work
+  const dt = Math.min(100, now - drawAt || 16); drawAt = now; if (!src) return; const [W, H] = size(), f = $('frame'); if (!W || !f.clientWidth) return;
   if (dirty) fitPicture(W, H, f); const k = view.width / W, dpr = Math.min(2, devicePixelRatio || 1);
   // Not sure where the page is? Then no mark at all is better than one in the wrong place.
   marksUp = ease(marksUp, page && !lost && !jumped && !(badAt && now - badAt > 150) ? 1 : 0, dt, 60, 25); settle(dt, now, W);
@@ -161,9 +162,12 @@ function draw(now = performance.now()) {
   for (const s of want) { const g = s.glow || 0; s.glow = ease(g, s === active ? 1 : s === next ? .55 : 0, dt, 50, 160); if (s.glow !== g) busyNow = 1; }
   const w = wordNow(); if (w !== word) { word = w; busyNow = 1; }
   if (tip) { ring = ring && Math.hypot(ring.x - tip.x, ring.y - tip.y) < W * .12 ? { x: ring.x + (tip.x - ring.x) * (1 - Math.exp(-dt / 45)), y: ring.y + (tip.y - ring.y) * (1 - Math.exp(-dt / 45)) } : { ...tip }; } const r0 = ringUp; ringUp = ease(ringUp, tip ? 1 : 0, dt, 50, 90); if (!ringUp) ring = null;
-  const state = [marksUp.toFixed(2), calmUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && Math.floor(now / 40), page && page.at, ...shownM.map(v => v.toFixed(5))].join(); if (!dirty && !busyNow && state === painted) return; painted = state; dirty = false;
+  const state = [marksUp.toFixed(2), calmUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && Math.floor(now / 40), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
+  if (!dirty && !busyNow && state === painted) return; painted = state; dirty = false;
   vx.clearRect(0, 0, view.width, view.height); tx.clearRect(0, 0, view.width, view.height); if (src !== video) paintPicture();
-    if (marksUp > .02 && want.some(s => s.segs.some(g => g.line === undefined))) lineUnder(want);
+    // An empty layer is taken away: mixing it with the live picture costs power even when nothing is on it.
+  const lit = marksUp > .02 && want.some(s => s.glow > .02); view.style.visibility = lit ? '' : 'hidden'; top2.style.visibility = lit || ring && ringUp > .02 || marksUp > .02 && calmUp > .02 && want.length ? '' : 'hidden';
+  if (marksUp > .02 && want.some(s => s.segs.some(g => g.line === undefined))) lineUnder(want);
   if (marksUp > .02) for (const s of want) {
     const glow = s.glow || 0; for (const g of s.segs) {
       const m = Math.min(g.h * .1, g.w * .02);
@@ -326,7 +330,8 @@ async function watch() {
     // Look only as often as needed, to keep the phone cool: often while a hand is there or the page moves, seldom when all is quiet.
     // The page itself is followed more often than the finger is searched for: that is cheap, and keeps the marks on the words while the book or phone moves.
     const hand = performance.now() - handAt < 900, settled = hand && rest && rest.s === lastHit, slow = busy ? 200 : making ? 200 : idle > IDLE ? 600 : playing ? 250 : settled ? 180 : hand ? 90 : page && !lost ? (calm > 6 ? 250 : 150) : 100;
-    const moving = page && !lost && marksUp > 0 && performance.now() - movedAt < 700, quick = moving ? (playing || hand ? 50 : 110) : slow, due = fingerAt + slow - performance.now(), brief = quick < slow && due > quick * .5, gap = brief ? quick : Math.max(0, Math.min(slow, due + performance.now() - lookedAt));
+    const moving = page && !lost && marksUp > 0 && performance.now() - movedAt < 700, quick = moving && playing ? 90 : slow, // only a sentence that is being read needs marks that keep up; the thin lines step back while things move
+      due = fingerAt + slow - performance.now(), brief = quick < slow && due > quick * .5, gap = brief ? quick : Math.max(0, Math.min(slow, due + performance.now() - lookedAt));
     await sleep(Math.max(15, gap - (performance.now() - lookedAt))); lookedAt = performance.now(); if (!src || !size()[0] || document.hidden || !$('parents').hidden) { await sleep(150); continue; }
     try { const from = src, t = performance.now(), r = await snap({ brief }); r.brief = brief; if (!brief) fingerAt = lookedAt; if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.lookMs = spent.length ? spent[0].map((_, i) => Math.round(spent.map(x => x[i]).sort((a, b) => a - b)[spent.length >> 1])) : null; log.speed.looksPerSec = +(40e3 / (performance.now() - watchedAt)).toFixed(1); watchedAt = performance.now(); watched = []; report(); } }
     catch (e) { if (e.message !== 'stopped') { fail('watching', e); await sleep(1000); } }
@@ -448,7 +453,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v17')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v18')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; $('size').hidden = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     if ($('home').hidden === false) { $('size').hidden = false; $('size').textContent = ZH ? '第一次要下载 ' + await megabytes() + ' MB，请连 Wi-Fi' : 'First time: ' + await megabytes() + ' MB, please use Wi-Fi'; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
