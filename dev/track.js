@@ -44,8 +44,8 @@
     return { H, score, seen };
   }
   // best plain sideways move on the smallest picture, for bigger jumps
-  function slide(T, I) {
-    const { w, h } = T, R = Math.round(Math.max(w, h) * .22); let best = -2, bx = 0, by = 0;
+  function slide(T, I, far = .22) {
+    const { w, h } = T, R = Math.round(Math.max(w, h) * far); let best = -2, bx = 0, by = 0;
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
       for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y++) for (let x = Math.max(0, -dx); x < Math.min(w, w - dx); x++) { const p = T.g[y * w + x], q = I.g[(y + dy) * w + x + dx]; n++; a += p; b += q; aa += p * p; bb += q * q; ab += p * q; }
@@ -54,11 +54,15 @@
     const s = Math.max(w, h) / 2; return [1, 0, bx / s, 0, 1, by / s, 0, 0, 1];
   }
   // Do the places that held text still look the same? 1 = same, 0 = unrelated. boxes: {cx,cy,w,h,ux,uy} in pixels of W x H
+  // Each line is judged alone and the middle one counts, so a shadow, a bright patch or a hand on some lines does not matter.
   function same(ref, cur, H, boxes, W, HH) {
-    const T = ref[2], I = cur[2], k = T.w / W; let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0;
-    for (const g of boxes) { const nu = Math.max(2, Math.round(g.w * k)), nv = Math.max(2, Math.round(g.h * k));
-      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const u = ((i + .5) / nu - .5) * g.w, v = ((j + .5) / nv - .5) * g.h, x = g.cx + u * g.ux - v * g.uy, y = g.cy + u * g.uy + v * g.ux, [X, Y] = map(H, x, y, W, HH), p = at(T, x * k, y * k), q = at(I, X * k, Y * k); if (p === null || q === null) continue; n++; a += p; b += q; aa += p * p; bb += q * q; ab += p * q; } }
-    return n < 20 ? 1 : (ab - a * b / n) / Math.sqrt(Math.max(1, (aa - a * a / n) * (bb - b * b / n)));
+    const T = ref[2], I = cur[2], k = T.w / W, got = []; let all = 0;
+    for (const g of boxes) {
+      let n = 0, a = 0, b = 0, aa = 0, bb = 0, ab = 0; const nu = Math.max(4, Math.round(g.w * k)), nv = Math.max(3, Math.round(g.h * 1.5 * k));
+      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const u = ((i + .5) / nu - .5) * g.w, v = ((j + .5) / nv - .5) * g.h * 1.5, x = g.cx + u * g.ux - v * g.uy, y = g.cy + u * g.uy + v * g.ux, [X, Y] = map(H, x, y, W, HH), p = at(T, x * k, y * k), q = at(I, X * k, Y * k); if (p === null || q === null) continue; n++; a += p; b += q; aa += p * p; bb += q * q; ab += p * q; }
+      if (n < 12) continue; const va = aa / n - (a / n) ** 2, vb = bb / n - (b / n) ** 2; got.push([(ab / n - a * b / n / n) / Math.sqrt(Math.max(1, va) * Math.max(1, vb)), n]); all += n;
+    }
+    if (!got.length) return 1; got.sort((p, q) => p[0] - q[0]); let m = 0; for (const [c, n] of got) if ((m += n) >= all / 2) return c;
   }
   function at(I, x, y) { x -= .5; y -= .5; if (!(x >= 0 && y >= 0 && x < I.w - 1 && y < I.h - 1)) return null; const a = x | 0, b = y | 0, f = x - a, g = y - b, i = b * I.w + a; return (I.g[i] * (1 - f) + I.g[i + 1] * f) * (1 - g) + (I.g[i + I.w] * (1 - f) + I.g[i + I.w + 1] * f) * g; }
   const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -67,9 +71,29 @@
     const run = g => { let r = { H: g }; [10, 7, 4].forEach((n, i) => { r = level(ref[i], cur[i], r.H, n); }); return r; };
     let a = run(guess || I3); if (a.score < .72) { const b = run(slide(ref[0], cur[0])); if (b.score > a.score) a = b; } if (a.score < .6 && guess) { const b = run(I3); if (b.score > a.score) a = b; } if (!a.H.every(Number.isFinite)) a = { H: I3, score: 0, seen: 0 }; return a;
   }
+  // Lost the page? The phone may have come closer or gone further away: try other sizes too.
+  function seek(ref, cur) {
+    const got = [.62, .75, .88, 1.15, 1.35, 1.6].map(z => { const g = slide(sized(ref[0], z), cur[0], .3); return level(ref[0], cur[0], [z, 0, g[2], 0, z, g[5], 0, 0, 1], 12); }).sort((a, b) => b.score - a.score); let best = null;
+    for (const c of got.slice(0, 3)) { let r = level(ref[1], cur[1], c.H, 10); if (r.score > .4) r = level(ref[2], cur[2], r.H, 5); if (!best || r.score > best.score) best = r; if (best.score > .7) break; } return best;
+  }
+  function sized(T, z) { const { w, h } = T, g = new Float32Array(w * h), cx = (w - 1) / 2, cy = (h - 1) / 2; let m = 0; for (const v of T.g) m += v; m /= w * h; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const X = Math.round((x - cx) / z + cx), Y = Math.round((y - cy) / z + cy); g[y * w + x] = X >= 0 && Y >= 0 && X < w && Y < h ? T.g[Y * w + X] : m; } return { g, w, h }; }
+  // Follow a page from look to look. f: { ref, M, key, K, on }, step: how the picture moved since the last look.
+  // A hand, a shadow or a closer view can make the picture unlike the one that was read, though it changed little since the
+  // last look. Then the page is followed from a later picture (key) that was itself matched, K = where the page lay in it.
+  const start = ref => ({ ref, M: I3, key: ref, K: I3, on: true, tries: 0 });
+  function follow(f, cur, step) {
+    const guess = step && step.score > .5 ? norm(mul(step.H, f.M)) : f.M; let a = align(f.ref, cur, guess);
+    if (a.score <= .5 && f.on && step && step.score > .5) {
+      const g = norm(mul(guess, inv(f.K))), k = align(f.key, cur, g); if (k.score > .62) a = { H: norm(mul(k.H, f.K)), score: k.score, seen: k.seen, by: true };
+      else if (step.score > .72) a = { H: guess, score: step.score, seen: step.seen, by: true };
+    }
+    if (a.score <= .5 && !f.on && f.tries++ % 3 === 0) { const w = seek(f.ref, cur); if (w && w.score > .55 && w.H.every(Number.isFinite)) a = w; }
+    f.on = a.score > .5; if (f.on) { f.M = a.H; f.tries = 0; if (a.score > .55 && (!a.by || !f.key || shift(norm(mul(a.H, inv(f.K)))) > .03)) { f.key = cur; f.K = a.H; } }
+    return a;
+  }
   // map a point in pixels of a W x H picture
   function map(M, x, y, W, H) { const s = Math.max(W, H) / 2, u = (x - W / 2) / s, v = (y - H / 2) / s, z = M[6] * u + M[7] * v + M[8]; return [(M[0] * u + M[1] * v + M[2]) / z * s + W / 2, (M[3] * u + M[4] * v + M[5]) / z * s + H / 2]; }
   // largest corner movement as a share of the long side
   function shift(M) { let m = 0; for (const [x, y] of [[-.8, -.6], [.8, -.6], [.8, .6], [-.8, .6]]) { const z = M[6] * x + M[7] * y + M[8]; m = Math.max(m, Math.hypot((M[0] * x + M[1] * y + M[2]) / z - x, (M[3] * x + M[4] * y + M[5]) / z - y) / 2); } return m; }
-  root.TRACK = { LONG, pyramid, align, map, inv, shift, same };
+  root.TRACK = { LONG, start, follow, seek, pyramid, align, map, inv, shift, same };
 })(typeof self !== 'undefined' ? self : globalThis);

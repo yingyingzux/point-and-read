@@ -181,7 +181,7 @@
     for (let t = 0; t < T; t++) {
       let m = 0, mi = 0; const o = t * C; for (let c = 0; c < C; c++) if (p[o + c] > m) { m = p[o + c]; mi = c; }
       if (mi && mi !== last) chars.push({ c: mi < dict.length ? dict[mi].replace(/[Ａ-Ｚａ-ｚ０-９]/, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0)) : ' ', p: m, t, alt: [] }); last = mi;
-      if (mi && m < .9) { const a = chars[chars.length - 1].alt; for (let c = 1; c < Math.min(C, dict.length); c++) if (c !== mi && p[o + c] > .003) a.push([dict[c], p[o + c]]); }
+      if (mi && (m < .9 || (chars.length === 1 && m < .998))) { const a = chars[chars.length - 1].alt; for (let c = 1; c < Math.min(C, dict.length); c++) if (c !== mi && p[o + c] > .003) a.push([dict[c], p[o + c]]); }
     }
     return chars;
   }
@@ -243,40 +243,49 @@
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
         const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
-        bs.sort((a, b) => b.h - a.h); let pinyin = 0, skipped = 0, usualK = 0; const chinese = [];
+        bs.sort((a, b) => b.h - a.h); let skipped = 0, vain = 0, tries = 0, fits = 0, print = null; const chinese = []; // fits: the height of a frame that held characters only. print: how small and how far above its line the pinyin is
         for (let b of bs) {
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
           if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
-          if (pinyin >= 2 && chinese.some(c => above(b, c) && b.h < c.h * .7)) { skipped++; continue; }
+          if (print && b.h < print.h * 1.3 && chinese.some(c => { const x = b.cx - c.cx, y = b.cy - c.cy, v = x * c.uy - y * c.ux; return v > 0 && v < print.v * 1.25 && Math.abs(x * c.ux + y * c.uy) < (b.w + c.w) / 2; })) { skipped++; continue; }
           // A gap and then more text on the same line: a full stop may stand in the gap, outside both frames. Take it in.
           if (!b.lone) for (const o of bs) if (o !== b && !o.lone && Math.min(o.h, b.h) > Math.max(o.h, b.h) * .6) {
             const dx = o.cx - b.cx, dy = o.cy - b.cy, u = dx * b.ux + dy * b.uy, gap = u - (o.w + b.w) / 2; if (u < 0 || Math.abs(-dx * b.uy + dy * b.ux) > b.h * .4 || gap < b.h * .3 || gap > b.h * 2) continue;
             const e = Math.min(gap, b.h * .9); b = { ...b, w: b.w + e, cx: b.cx + b.ux * e / 2, cy: b.cy + b.uy * e / 2 }; break;
           }
           const raw = b; if (!b.lone) b = unbend(pm, d, b);
-          let { r, T, ch } = await readBox(img, b); if (!ch.length) continue;
           // Pinyin printed close above the characters is easily caught in the same box, and then the whole line reads badly.
-          // So try the lower part alone, where the characters are, and keep what reads best.
-          if (!b.lone && raw.w > raw.h * 2.5 && ch.some(c => HAN.test(c.c)) && mean(ch) < .96) {
-            const low = (k, turn = 0) => { const h = raw.h * k, v = (raw.h - h) / 2, a = Math.cos(turn), e = Math.sin(turn); return { ...raw, h, cx: raw.cx - v * raw.uy, cy: raw.cy + v * raw.ux, ux: raw.ux * a - raw.uy * e, uy: raw.uy * a + raw.ux * e }; };
-            let best = { b, r, T, ch, v: worth(ch) }, k0 = 0, sure = () => k0 && mean(best.ch) > .955; const go = async c => { const o = await readBox(img, c), v = worth(o.ch); if (v > best.v + .15 && mean(o.ch) > mean(best.ch) + .015) { best = { b: c, ...o, v }; return true; } return false; };
-            for (const k of usualK ? [usualK, ...[.78, .62, .5].filter(k => k !== usualK)] : [.78, .62, .5]) { if (await go(low(k))) k0 = k; else if (k0) break; if (sure()) break; } if (k0) usualK = k0;
-            if (k0 && mean(best.ch) < .95) for (const t of [.02, -.02]) if (await go(low(k0, t))) break;
-            ({ b, r, T, ch } = best);
+          // So try the lower part alone, where the characters are, and keep what reads best. Once that has helped, the height
+          // of the characters is known: taller frames start with the lower part, and the others need no second try.
+          const long = !b.lone && raw.w > raw.h * 2.5, low = (k, turn = 0) => { const h = raw.h * k, v = (raw.h - h) / 2, a = Math.cos(turn), e = Math.sin(turn); return { ...raw, h, cx: raw.cx - v * raw.uy, cy: raw.cy + v * raw.ux, ux: raw.ux * a - raw.uy * e, uy: raw.uy * a + raw.ux * e }; };
+          const pitch = (o, c) => { const x = o.ch.filter(c => HAN.test(c.c)).map(q => (q.t + .5) / o.T * o.r.W / o.r.cw * c.w), g = x.slice(1).map((v, i) => v - x[i]).sort((p, q) => p - q); return g.length > 1 ? g[g.length >> 1] : 0; }; // how far apart the characters stand
+          let k0 = 0, r, T, ch; tries++;
+          const tall = fits && raw.h > fits * 1.3;
+          if (long && tall) { const c = low(fits / raw.h), o = await readBox(img, c); if (o.ch.filter(c => HAN.test(c.c)).length > 2 && mean(o.ch) > .85) { ({ r, T, ch } = o); b = c; k0 = 1; } }
+          if (!k0) ({ r, T, ch } = await readBox(img, b)); if (!ch.length) continue;
+          if (long && (k0 || ch.filter(c => HAN.test(c.c)).length > 3 && mean(ch) < .95 && vain < 2 && (!fits || tall))) {
+            if (!k0) {
+              let best = { b, r, T, ch, v: worth(ch) }; const sure = () => k0 && mean(best.ch) > .94, go = async c => { tries++; const o = await readBox(img, c), v = worth(o.ch); if (v > best.v + .15 && mean(o.ch) > mean(best.ch) + .015) { best = { b: c, ...o, v }; return true; } return false; };
+              if (await go(low(.62))) { k0 = .62; if (!sure() && await go(low(.5))) k0 = .5; } else if (await go(low(.78))) k0 = .78;
+              if (k0) { fits = best.b.h; vain = 0; } else vain++;
+              if (k0 && mean(best.ch) < .88) for (const t of [.02, -.02]) if (await go(low(k0, t))) break;
+              ({ b, r, T, ch } = best);
+            }
             if (k0) { // still taller than its characters are wide apart? Then some pinyin is left on top; the frame should fit the characters.
-              const x = ch.filter(c => HAN.test(c.c)).map(c => (c.t + .5) / T * r.W / r.cw * b.w), gaps = x.slice(1).map((v, i) => v - x[i]).sort((p, q) => p - q), h = gaps[gaps.length >> 1] * 1.25;
-              if (gaps.length > 2 && h < b.h) { const v = (b.h - h) / 2; b = { ...b, h, cx: b.cx - v * b.uy, cy: b.cy + v * b.ux }; }
+              const h = pitch({ r, T, ch }, b) * 1.25;
+              if (h && h < b.h) { const v = (b.h - h) / 2; b = { ...b, h, cx: b.cx - v * b.uy, cy: b.cy + v * b.ux }; }
             }
           }
           if (b.lone && !/^[aAI]$/.test(ch.map(c => c.c).join('').trim())) continue;
           const conf = mean(ch);
           // position of each character along the line, 0..1
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
-          const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) pinyin++;
+          const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) { const v = Math.min(...chinese.filter(c => above(line, { ...c, h: Math.max(c.h, raw.h * 1.2) })).map(c => (line.cx - c.cx) * c.uy - (line.cy - c.cy) * c.ux)); if (toned(line.text) && Number.isFinite(v)) print = { h: Math.max(print ? print.h : 0, raw.h), v: Math.max(print ? print.v : 0, v) }; }
           lines.push(line); if (!b.lone && b.h > 50 && /^[A-Z]{2}/i.test(line.text)) { const one = loneLetter(img, b); if (one) bs.push({ ...one, lone: true }); }
           onLine && onLine(lines.length, bs.length);
         }
-        return { lines, skipped, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
+        if (print || fits) for (const l of lines) l.ruby = true;
+        return { lines, skipped, tries, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
       }
     };
   }
@@ -307,7 +316,7 @@
       let best = null, bd = 1e9, mix = false; const near = new Set(); // blocks this line ties together
       for (const b of blocks) for (const m of b) {
         const hh = Math.max(m.h, l.h), hl = Math.min(m.h, l.h), ratio = hl / hh, dy = l.ry - m.ry, gapx = Math.abs(l.rx - m.rx) - (l.w + m.w) / 2;
-        const same = Math.abs(dy) < hh * .5 && gapx < hh * 1.2, below = dy >= hh * .5 && dy < hh * 1.9 && gapx < 0;
+        const same = Math.abs(dy) < hh * .5 && gapx < hh * 1.2, below = dy >= hh * .5 && dy < hh * (l.ruby && m.ruby ? 2.6 : 1.9) && gapx < 0; // pinyin between the lines keeps them further apart
         // Titles mix sizes: "a DINOSAUR, and a SHARK". Small words beside a big one, or carrying on below it, belong to it.
         const beside = ratio > .09 && Math.abs(dy) < hh * .5 && gapx < hh * .6 && gapx > -hl * 1.5, on = b.mixed || /[,，]\s*$/.test(m.text) || /^[a-z]/.test(l.text);
         const under = ratio > .3 && dy > 0 && dy < (m.h + l.h) * .5 + hl * .7 && gapx < 0 && on && !/[。！？!?]\s*$/.test(m.text);
@@ -315,6 +324,11 @@
       }
       if (best) { best.push(l); if (mix) best.mixed = true; for (const b of near) if (b !== best) { best.push(...b); if (b.mixed) best.mixed = true; blocks.splice(blocks.indexOf(b), 1); } } else blocks.push([l]);
     }
+    // One or two characters of the next page look in at the side of the picture, cut off. Beside a real text they are not worth reading aloud.
+    // Alone in the picture ("停" on a sign) they are the text itself.
+    const len = b => b.reduce((n, l) => n + l.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0), most = Math.max(...blocks.map(len));
+    const scrap = b => b.every(l => { const m = isCJK(l.text) ? 4 : 5, reach = Math.abs(l.ux) * l.w / 2 + l.h * .9; return len([l]) <= m && (l.cx - reach < 0 || l.cx + reach > W); }) && most >= 8 && len(b) * 1.5 < most;
+    for (let i = blocks.length; i--;) if (scrap(blocks[i])) blocks.splice(i, 1);
     const top = b => Math.min(...b.map(l => l.ry)), left = b => Math.min(...b.map(l => l.rx - l.w / 2));
     const mid = W * .5, spread = blocks.length > 1 && blocks.every(b => { const l = left(b), r = Math.max(...b.map(x => x.rx + x.w / 2)); return r < mid * 1.08 || l > mid * .92; });
     blocks.sort((a, b) => spread && (left(a) > mid * .92) !== (left(b) > mid * .92) ? left(a) - left(b) : top(a) - top(b));
@@ -349,7 +363,9 @@
           const word = cs.slice(from, i).map(c => c.c).join(''); if (cs[i].c === '.' && (/(^|\s)(Mr|Mrs|Ms|Dr|St)$/.test(word) || (cs[i + 1] && /[0-9a-z]/.test(cs[i + 1].c)))) continue;
           let j = i + 1; while (j < cs.length && (END.test(cs[j].c) || CLOSE.test(cs[j].c))) j++;
           const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
-          if (/^[a-z]/.test(rest) || (!rest && more)) continue; // “Boo!” said the owl.
+          // "Was" and "was" differ only in size. No quotes before it? Then it starts a new sentence.
+          if (/^[wcovsxz]/.test(rest) && /[!?]/.test(cs[j - 1].c) && !/["“”]/.test(cur ? cur.text : '') && !/^(said|cried|called|whispered|shouted|sang|sighed|squeaked)\b/.test(rest)) { const c = cs.slice(j).find(c => c.c.trim()); c.c = c.c.toUpperCase(); }
+          else if (/^[a-z]/.test(rest) || (!rest && more)) continue; // “Boo!” said the owl.
           if (/[”」』]/.test(cs[j - 1].c) && !/[:：][“「『]/.test((cur ? cur.text : '')) && SAID.test(rest || (flat[k + 1] ? flat[k + 1].text : ''))) continue; // “快来！”它大喊。
           flush();
         }

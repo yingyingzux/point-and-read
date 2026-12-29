@@ -7,7 +7,7 @@ const inWorker = typeof document === 'undefined'; if (inWorker) importScripts('t
 const newCanvas = (w, h) => { if (inWorker) return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], LONG = 640;
 let base, hand = null, files, Landmarker, kind = '', trial = null, last = 0;
-let ref = null, M = I3, next = null, prev = null, tip = null; const times = [];
+let now = null, next = null, prev = null, tip = null; const times = []; // now: the page being followed, next: the one being read
 const median = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
 
 const canvases = {};
@@ -41,10 +41,13 @@ function alone(img, old, cur, H) {
     diff[i] = best; if (i % 5 === 0) some.push(best);
   }
   light /= n; const least = Math.max(10 + light * .16, median(some) * 4), mark = new Uint8Array(n), keep = new Uint8Array(n); let x0 = w, x1 = 0, y0 = h, y1 = 0, sum = 0, many = 0;
+  const bits = [], take = all => { for (const j of all) { const x = j % w, y = j / w | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); sum += C[j * 4] * .3 + C[j * 4 + 1] * .59 + C[j * 4 + 2] * .11; many++; for (let b = Math.max(0, y - 2); b <= Math.min(h - 1, y + 2); b++) for (let a = Math.max(0, x - 2); a <= Math.min(w - 1, x + 2); a++) keep[b * w + a] = 1; } };
   for (let i = 0; i < n; i++) if (diff[i] > least && !mark[i]) {
     const st = [i], all = []; mark[i] = 1; while (st.length) { const j = st.pop(); all.push(j); const x = j % w; for (const k of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) if (k >= 0 && k < n && !mark[k] && diff[k] > least) { mark[k] = 1; st.push(k); } }
-    if (all.length < n * .005) continue; for (const j of all) { const x = j % w, y = j / w | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); sum += C[j * 4] * .3 + C[j * 4 + 1] * .59 + C[j * 4 + 2] * .11; many++; for (let b = Math.max(0, y - 2); b <= Math.min(h - 1, y + 2); b++) for (let a = Math.max(0, x - 2); a <= Math.min(w - 1, x + 2); a++) keep[b * w + a] = 1; }
+    if (all.length < n * .005) { if (all.length > 4) bits.push(all); continue; } take(all);
   }
+  // Dark letters under a finger look like the finger, and cut its tip off from the hand. Small pieces right beside the hand belong to it.
+  for (let again = many > 0 && way !== 1, r = 0; again && r < 3; r++) { again = false; for (let q = bits.length; q--;) if (bits[q].some(j => { const x = j % w, y = j / w | 0; for (let b = Math.max(0, y - 3); b <= Math.min(h - 1, y + 3); b++) for (let a = Math.max(0, x - 3); a <= Math.min(w - 1, x + 3); a++) if (keep[b * w + a]) return true; return false; })) { take(bits[q]); bits.splice(q, 1); again = true; } }
   if (!many) return frame = null;
   // a square around it, kept from look to look while the hand still fits well
   const k = img.width / w, need = Math.max(x1 - x0, y1 - y0) + 5, f = frame;
@@ -84,11 +87,11 @@ function pointing(L, asp) {
 }
 // A hand reaching over the page, not just a thumb at its edge
 const over = L => L.filter(p => p.x > .15 && p.x < .85 && p.y > .1 && p.y < .85).length > 10;
-let quiet = 0, plain = false; // the last try with only the hand found nothing: look at the whole picture next
+let quiet = 0, way = 0; // 0: only the hand, with the small pieces beside it. 1: without them. 2: the whole picture. Nothing found? Then the next look tries the next way.
 function finger(img, only) {
-  const zoom = !plain && only, whole = img; if (zoom) img = zoom.img;
+  const zoom = way < 2 && only, whole = img; if (zoom) img = zoom.img;
   const t = Math.max(last + 1, performance.now()); last = t; const t0 = performance.now(), r = hand.detectForVideo(img, t); times.push(performance.now() - t0); if (times.length > 40) times.shift();
-  for (const l of r.landmarks || []) if (zoom) for (const p of l) { p.x = zoom.x + p.x * zoom.sx; p.y = zoom.y + p.y * zoom.sy; } plain = !!zoom && !(r.landmarks || []).length;
+  for (const l of r.landmarks || []) if (zoom) for (const p of l) { p.x = zoom.x + p.x * zoom.sx; p.y = zoom.y + p.y * zoom.sy; } if (only && !(r.landmarks || []).length) way = (way + 1) % 3;
   const asp = whole.height / whole.width, L = (r.landmarks || []).find(l => pointing(l, asp)); if (!L) { tip = null; return { seen: (r.landmarks || []).some(over), tip: null }; }
   const p = { x: L[8].x + (L[8].x - L[7].x) * .3, y: L[8].y + (L[8].y - L[7].y) * .3 }; tip = tip ? { x: tip.x * .3 + p.x * .7, y: tip.y * .3 + p.y * .7 } : p; return { seen: true, tip };
 }
@@ -100,20 +103,22 @@ const jobs = {
   look(m) {
     const t0 = performance.now(), { pic, flip } = m, W = m.W || pic.width, H = m.H || pic.height, k = LONG / Math.max(W, H), w = Math.round(W * k / 16) * 16, h = Math.round(H * k / 16) * 16;
     const img = pixels('small', pic, w, h, flip), t1 = performance.now(), small = quarter(img), cur = TRACK.pyramid(small), out = { W, H, hand: null, crisp: crispness(img), track: null }; let full = null; cur.img = small;
-    if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; if (m.fresh) { ref = cur; M = I3; next = null; } else next = { ref: cur, M: I3 }; }
+    if (m.full) { full = pixels('full', pic, W, H, flip).data.buffer; }
     pic.close && pic.close();
-    out.move = prev && prev[0].w === cur[0].w ? TRACK.shift(TRACK.align(prev, cur, I3).H) : 1; prev = cur;
-    if (ref && !m.full) {
-      const a = TRACK.align(ref, cur, M), same = a.score > .5 && m.boxes && m.boxes.length ? TRACK.same(ref, cur, a.H, m.boxes, W, H) : 1; if (a.score > .5) M = a.H; out.track = { H: a.H, score: a.score, seen: a.seen, same };
-      if (next) { const b = TRACK.align(next.ref, cur, next.M); if (b.score > .5) next.M = b.H; }
+    const step = prev && prev[0].w === cur[0].w ? TRACK.align(prev, cur, I3) : null; out.move = step ? TRACK.shift(step.H) : 1; prev = cur;
+    const ref = now && now.ref;
+    if (now) {
+      const a = TRACK.follow(now, cur, step), same = a.score > .5 && m.boxes && m.boxes.length ? TRACK.same(ref, cur, a.H, m.boxes, W, H) : 1; out.track = { H: a.H, score: a.score, seen: a.seen, same, step: step ? step.score : 0 };
+      if (next) TRACK.follow(next, cur, step);
     }
+    if (m.full) { if (m.fresh) { now = TRACK.start(cur); next = null; } else next = TRACK.start(cur); out.track = null; }
     const t2 = performance.now(); if (hand && !m.full) { const t = out.track, there = t && t.score > .5 ? alone(img, ref.img, small, t.H) : null; out.covered = !!there;
       // Nothing lies on the page: no need to search for a hand every time.
-      if (t && t.score > .7 && !there && !m.handThere && quiet++ % 6) { tip = null; out.hand = { seen: false, tip: null }; } else { if (there) quiet = 0; out.hand = finger(img, there); settle(); } }
+      if (t && t.score > .7 && !there && !m.handThere && quiet++ % 6) { tip = null; out.hand = { seen: false, tip: null }; } else { if (there) quiet = 0; else way = 0; out.hand = finger(img, there); settle(); } }
     out.ms = [t1 - t0, t2 - t1, performance.now() - t2]; out.full = full; return out;
   },
-  adopt() { if (next) { ref = next.ref; M = next.M; next = null; } return { H: M }; },
-  forget() { ref = next = prev = tip = null; M = I3; return {}; },
+  adopt() { if (next) { now = next; next = null; } return { H: now ? now.M : I3, on: !!now && now.on }; },
+  forget() { now = next = prev = tip = null; return {}; },
   async tune() { if (times.length >= 12) await compare(); return { kind, ms: times.length ? Math.round(median(times)) : null }; }
 };
 if (inWorker) {

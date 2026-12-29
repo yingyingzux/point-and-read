@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 14, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 15, log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -76,7 +76,7 @@ function mood(m) {
   const e = $('mood'); if (e.dataset.is === m) return; e.dataset.is = m; const [icon, zh, en] = MOODS[m];
   e.querySelector('use').setAttribute('href', '#i-' + icon); e.querySelector('.zh').textContent = zh; e.querySelector('.zh + span').textContent = en;
 }
-const restMood = () => mood(active && making ? 'wait' : !readerOk ? 'wait' : lost || !page ? 'book' : page.sentences.length ? 'point' : 'near');
+const restMood = () => mood(active && making ? 'wait' : !readerOk ? 'wait' : !page ? 'book' : lost ? (badAt && performance.now() - badAt < 3000 ? 'look' : 'book') : page.sentences.length ? 'point' : 'near');
 function show(play) { $('home').hidden = play; $('play').hidden = !play; $('parents').hidden = true; $('nocam').hidden = true; }
 // Grown-ups' page: press and hold the gear for a second, so a small hand does not open it by accident.
 {
@@ -133,7 +133,7 @@ async function readPage(since, quiet, handThere, uncovered) {
       const letters = l => l.reduce((n, s) => n + s.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0);
       // Something lay on the page the first time and is gone now: if there is as much text as before, trust the new look.
       if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
-      M = (await watchW.call('adopt')).H; if (my !== gen) return; lost = false; badAt = 0;
+      const now = await watchW.call('adopt'); if (my !== gen) return; M = now.H; steady = true; lost = !now.on; badAt = lost ? performance.now() : 0;
       if (m && active && !found.includes(active)) active = found.find(s => OCR.alike(s.text, active.text) > .55) || null;
       if (m && lastHit && !found.includes(lastHit)) lastHit = found.find(s => OCR.alike(s.text, lastHit.text) > .55) || lastHit;
     }
@@ -232,7 +232,7 @@ function watchHere(why) {
   const ready = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'watch.js'; s.onload = ok; s.onerror = no; document.head.append(s); }).then(() => WATCH.init({ base, onFail: e => fail('finger tracking', e) }));
   watchW = { ready, call: async (job, data = {}) => { await ready; return WATCH[job](data); }, end() { } }; gen++; page = null; lost = false; M = STILL; seekAt = 0; if (src && src !== video && readerOk) { const im = src; setTimeout(() => { if (src === im) readPage(performance.now()); }, 300); }
 }
-let rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, crisp = [], badAt = 0, watched = [];
+let rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, crisp = [], badAt = 0, steady = true, watched = [];
 // Saves battery: looks less often when nothing has moved for a while, and closes the camera when nobody has used it for five minutes.
 let lookedAt = 0, usedAt = 0; const used = () => { usedAt = performance.now(); }, IDLE = 20e3, OFF = 300e3;
 let watchedAt = performance.now();
@@ -262,7 +262,9 @@ function digest(r) {
   }
   if (!r.track || !page) return;
   // 4. follow the page
-  const a = r.track, good = a.score > .5 && ((!noHand && !lost && a.same > .45) || a.same >= .78); // a hand hides some text, but once the page is lost it must really look the same again
+  const a = r.track; if (a.step < .77) steady = false; // a jump: this may be another page
+  // A hand or a shadow hides some text. That is fine while nothing jumped; after a jump, or once the page is lost, it must really look the same again.
+  const alike = a.score > .5 && a.same >= .8, good = alike || a.score > .5 && !lost && a.same > .45 && (steady || !noHand); if (alike) steady = true;
   if (good) { M = a.H; if (badAt) dirty = true; badAt = 0; if (lost) { lost = false; prepare(page); } } else { if (!badAt) badAt = now; dirty = true; if (now - badAt > 300) lost = true; }
   if (moved(drawn.M, M, W, H)) dirty = true;
   if (!playing && !busy && now > sayUntil) restMood();
@@ -345,7 +347,7 @@ let syncing = 0;
 async function sync() {
   const my = ++syncing;
   for (; my === syncing; await sleep(2000)) {
-    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v15')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
+    let all = await saved(); if (all && window.OFFLINE_FILES) { const have = new Set((await (await caches.open('point-and-read-v16')).keys()).map(r => new URL(r.url).pathname)); all = window.OFFLINE_FILES.every(f => f.endsWith('.bin') && f !== 'models/hand_bin-0.bin' || have.has(new URL(f, base).pathname)); }
     if (all) { log.device.saved = true; if (window.OFFLINE_FILES) setSaved('Saved. This works without internet now.', '已保存好。现在没有网也能用。'); else setSaved('Voices and reading are saved on this device, so opening again is quick. This test page still needs internet.', '声音和认字已存在这台设备里，再打开会很快。这个测试页仍需要联网。'); report(); return; }
     setSaved('Tap Start once on Wi-Fi to save everything on this device (about ' + await megabytes() + ' MB).', '请先连 Wi-Fi 点一次“开始”，把需要的东西存到这台设备里（约 ' + await megabytes() + ' MB）。');
   }

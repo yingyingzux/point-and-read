@@ -2,7 +2,7 @@
 import asyncio,subprocess,shutil,os
 from urllib.parse import unquote
 from playwright.async_api import async_playwright
-os.makedirs('/tmp/sub',exist_ok=True);shutil.rmtree('/tmp/sub/point-and-read',ignore_errors=True);shutil.copytree('/home/user/host/point-and-read','/tmp/sub/point-and-read');shutil.copy('/home/user/repo/home/index.html','/tmp/sub/index.html')
+os.makedirs('/tmp/sub',exist_ok=True);shutil.rmtree('/tmp/sub/point-and-read',ignore_errors=True);shutil.copytree('/home/user/host/point-and-read','/tmp/sub/point-and-read');shutil.copy('/mnt/project-files/point-and-read/home/index.html','/tmp/sub/index.html')
 async def m():
     s=subprocess.Popen(['python3','/home/user/serve4.py','8811'],stdout=-3,stderr=-3);await asyncio.sleep(1)
     async with async_playwright() as p:
