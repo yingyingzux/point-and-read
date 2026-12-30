@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Point and Read 点读</title>
 <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="点读">
-<script>window.OFFLINE_FILES=["28ea7feb7ebc142236f7", "01a6bb38dd657eb4e7a4", "64b0ab37c58d66e09b43", "e77f281f9619150d9370", "9440cf0cc0cea21800e3", "f82a8e6c05e08a44cc9f", "86e907409c5a79b7475b", "90533a3fd7006df7f897", "3b0051a2e217af710313", "a488173470768ace074c", "79c26598f3dd9a86e996", "c1ace3515d8245adf6d1", "fbc2a30080c3c557093b", "5b267a0d6e67830fc372", "e5773630f7e74a1c64e9", "44f411e6209cd25b2096", "a1d9a3d9e22755e170a2", "d3d0d02c84f76a7deefb", "18bb9df04ad074817b5c", "4477f8bd2d6e7769ac14", "9a00aedf6398581f863b"];window.SPARE="f533b5f21790563d7556";window.OFFLINE_BYTES=15586938;let touched=false;for(const e of["pointerdown","touchstart","keydown","click"])addEventListener(e,()=>{touched=true},{capture:true,passive:true});if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(()=>navigator.serviceWorker.ready).then(()=>{setTimeout(()=>{if(!touched&&!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);location.reload()}},300)}).catch(()=>{})</script>
+<script>window.OFFLINE_FILES=["0f5a8c191217048fc128", "01a6bb38dd657eb4e7a4", "64b0ab37c58d66e09b43", "e77f281f9619150d9370", "9440cf0cc0cea21800e3", "f82a8e6c05e08a44cc9f", "86e907409c5a79b7475b", "90533a3fd7006df7f897", "3b0051a2e217af710313", "a488173470768ace074c", "79c26598f3dd9a86e996", "c1ace3515d8245adf6d1", "fbc2a30080c3c557093b", "5b267a0d6e67830fc372", "05b46ba177f8279a9949", "44f411e6209cd25b2096", "a1d9a3d9e22755e170a2", "d3d0d02c84f76a7deefb", "18bb9df04ad074817b5c", "4477f8bd2d6e7769ac14", "9a00aedf6398581f863b"];window.SPARE="f533b5f21790563d7556";window.OFFLINE_BYTES=15587520;let touched=false;for(const e of["pointerdown","touchstart","keydown","click"])addEventListener(e,()=>{touched=true},{capture:true,passive:true});if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).then(()=>navigator.serviceWorker.ready).then(()=>{setTimeout(()=>{if(!touched&&!crossOriginIsolated&&!sessionStorage.getItem("once")){sessionStorage.setItem("once",1);location.reload()}},300)}).catch(()=>{})</script>
 <script>
 if (/(^|\.)yingyingz\.com$/.test(location.hostname)) addEventListener('load', () => {
   let again; try { again = sessionStorage.getItem('once') === '1'; if (again) sessionStorage.setItem('once', 2); } catch {}
@@ -73,6 +73,7 @@ b.zh{display:block;font-size:1em;line-height:1.1}
 #mood[data-is=dark] svg{animation:breathe 1.4s ease-in-out infinite}
 #mood[data-is=again]:disabled svg{animation:flat 1.7s ease-in-out infinite}@keyframes flat{0%,15%{transform:rotate(-24deg) scaleX(.55)}55%,100%{transform:none}}
 #pic>#poke{inset:auto;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .3s}#pic>#poke.on{opacity:1}
+#view.beat{animation:glowbeat .6s ease-in-out infinite alternate}@keyframes glowbeat{to{opacity:.4}}
 #poke svg{position:absolute;left:-26px;top:-4px;width:64px;height:64px;fill:var(--sun);filter:drop-shadow(0 0 2px #083f47) drop-shadow(0 2px 4px rgba(0,0,0,.55))}#poke.on svg{animation:poke .95s ease-in-out infinite}
 @keyframes poke{0%,100%{transform:translateY(12px)}45%{transform:none}}
 #mood[data-is=point] svg,#mood[data-is=book] svg{animation:nod 1.6s ease-in-out infinite}
@@ -215,9 +216,9 @@ textarea{width:100%;height:150px;font:13px/1.4 ui-monospace,Menlo,monospace;bord
 </div>
 </div>
 </div>
-<script src="ocr.js?v=23"></script>
-<script src="track.js?v=23"></script>
-<script src="lib/say.js?v=23" defer></script>
-<script src="app.js?v=23"></script>
+<script src="ocr.js?v=24"></script>
+<script src="track.js?v=24"></script>
+<script src="lib/say.js?v=24" defer></script>
+<script src="app.js?v=24"></script>
 </body>
 </html>

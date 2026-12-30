@@ -350,7 +350,7 @@
       if (used.has(s) || !starts(s[1])) continue; const run = [s];
       for (let more = true; more;) { more = false; const [p, q] = run[run.length - 1]; for (const t of pairs) { const dy = t[0].ry - p.ry, h = p.h, a = Math.max(l1(t[0]), l1(p)), b = Math.min(l0(t[1]), l0(q)); if (used.has(t) || dy < h * .5 || dy > h * 3 || Math.abs(l0(t[1]) - l0(q)) > h * .6 || b - a < h * .15 || L.some(m => m.ry > p.ry + h * .4 && m.ry < t[0].ry - h * .4 && across(m, a, b))) continue; run.push(t); more = true; break; } }
       const [p, q] = s, mean = (k, side) => run.reduce((n, r) => n + r[k][side], 0) / run.length, h = run.reduce((n, r) => n + r[0].h, 0) / run.length;
-      if (run.length < 2) { const t = plainText(q).trim(); if (!(l0(q) - l1(p) > p.h * .45 && p.left > 14 && q.right > 9 && /^["“'‘(]?[A-Z]/.test(t) && end(q) && t.split(/\s+/).length > 2 && !/[.!?。！？,，]["'”’]?\s*$/.test(plainText(p)))) continue; }
+      if (run.length < 2) { const t = plainText(q).trim(); if (!(l0(q) - l1(p) > p.h * .45 && p.left > (!hand && l0(q) - l1(p) > p.h * 1.2 ? 7 : 14) && q.right > 9 && /^["“'‘(]?[A-Z]/.test(t) && end(q) && t.split(/\s+/).length > 2 && !/[.!?。！？,，]["'”’]?\s*$/.test(plainText(p)))) continue; }
       else {
         if (mean(0, 'left') < 12 || mean(1, 'right') < 12) continue;
         if (run.length < 3 && run.every(([p, q]) => p.key === q.key) && run.some(([p, q]) => l0(q) - l1(p) < h * .7)) continue; // two wide spaces above each other in an even-edged text
@@ -467,7 +467,7 @@
         const both = u.flatMap((l, k) => [l, d[k]]); u.forEach((l, k) => { breath.delete(l); breath.delete(d[k]); ends.start = ends.start || new Set(); ends.start.add(l); ends.start.delete(d[k]); ends.delete(l); ends.add(d[k]); }); rows[i - 1] = Object.assign([], { done: true }); rows[i] = Object.assign(both, { done: true });
       }
       // A list of contents: every row ends with its page number.
-      const paged = rows.filter(r => r.length && r.some(l => /[A-Za-z\u3400-\u9fff]{2}/.test(l.text)) && (/[^\d.,]\s*\d{1,3}\s*$/.test(plainText(r[r.length - 1])) || numbers.some(m => m.rx > r[0].rx && Math.abs(m.ry - r[0].ry) < r[0].h * .5))), contents = paged.length > 2 && paged.length > rows.length * .6;
+      const paged = rows.filter(r => r.length && r.some(l => /[A-Za-z\u3400-\u9fff]{2}/.test(l.text)) && (/[^\d.,]\s*\d{1,3}\s*$/.test(plainText(r[r.length - 1])) || numbers.some(m => m.rx > r[0].rx && Math.abs(m.ry - r[0].ry) < r[0].h * .5))), titled = rows.length > 3 && /^\s*((table of )?contents|目\s*[录錄])\s*$/i.test(rows[0].map(plainText).join(' ')) && rows.slice(1).every(r => !/[.!?。！？,，;；]\s*$/.test(plainText(r[r.length - 1]))), contents = titled || paged.length > 2 && paged.length > rows.length * .6; // on a slanted page the numbers may be too small to find: then the heading tells
       const flat = rows.flat().filter(l => l.chars.length);
       flat.forEach((l, i) => { if (i && !b.mixed) { const p = flat[i - 1].chars, two = [...p.slice(-2), ...l.chars.slice(0, 2)]; if (two.every(c => c.alt)) mend(two); } }); // a word split over two lines
       for (const [k, l] of flat.entries()) {

@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 23, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 24, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -257,7 +257,9 @@ function draw(now = performance.now()) {
   if (tip) tipAt = now; if (tip) { ring = ring && Math.hypot(ring.x - tip.x, ring.y - tip.y) < W * .12 ? { x: ring.x + (tip.x - ring.x) * (1 - Math.exp(-dt / 45)), y: ring.y + (tip.y - ring.y) * (1 - Math.exp(-dt / 45)) } : { ...tip }; } const r0 = ringUp; ringUp = ease(ringUp, (tip || now - tipAt < 450) && (rest || active) ? 1 : 0, dt, 50, 90); if (!ringUp) ring = null;
   // Chosen, but not heard yet: the sentence glows and fades until the voice starts. Lines that were just found show at once, before the page is ready.
   const waits = active && !(playing && playing.on), beat = waits || puzzled || tapped ? .5 + .5 * Math.cos(now / 190) : 1, early = reading && reading.on && (!page || lost) ? reading.lines : [];
-  const state = [waits || puzzled || tapped || ripple || early.some(g => now - g.at < 300) ? Math.floor(now / 33) : 0, early.length ? early.length + reading.H.map(v => v.toFixed(3)).join() : '', marksUp.toFixed(2), calmUp.toFixed(2), bandUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && Math.floor(now / 40), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
+  // While the voice is made the glow is a plain fade of the whole layer, which costs the phone nothing. Painting it anew thirty times a second made the voice later.
+  const fades = waits && active && !active.segs.some(g => g.dark); view.classList.toggle('beat', !!fades);
+  const state = [waits && !fades || puzzled || tapped || ripple || early.some(g => now - g.at < 300) ? Math.floor(now / 33) : 0, early.length ? early.length + reading.H.map(v => v.toFixed(3)).join() : '', marksUp.toFixed(2), calmUp.toFixed(2), bandUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && ringUp > .02 && Math.floor(now / 66), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
   poke(now, W, H, k / dpr);
   if (!dirty && !busyNow && state === painted) return; painted = state; dirty = false;
   vx.clearRect(0, 0, view.width, view.height); tx.clearRect(0, 0, view.width, view.height); if (src !== video) paintPicture();
@@ -272,7 +274,7 @@ function draw(now = performance.now()) {
   // Rows so close that a line would cross the next one: then the sentences get a pale wash, so that every row shows that it was read.
   const tight = s => s.segs.some(o => !o.line), wash = want.filter(tight).length > want.length * .3;
   if (marksUp > .02) for (const s of want) {
-    const glow = (s.glow || 0) * bandUp * (s === active && waits ? .45 + .55 * beat : 1), plain = wash || tight(s), night = s.segs.filter(o => o.dark).length * 2 > s.segs.length; for (const g of s.segs) {
+    const glow = (s.glow || 0) * bandUp * (s === active && waits && !fades ? .45 + .55 * beat : 1), plain = wash || tight(s), night = s.segs.filter(o => o.dark).length * 2 > s.segs.length; for (const g of s.segs) {
       const m = Math.min(g.h * .1, g.w * .02);
       if (glow > .02) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,208,40,${(g.dark ? .42 : .68) * glow * marksUp})`; shape(c, g, g.x0, g.x1, -.46, .46, g.x0 > 0 || g.x1 < 1 ? 0 : m, .3, W, H, k); }
       if (glow < .98 && plain) { tx.fillStyle = night ? `rgba(120,220,230,${.2 * (1 - glow) * marksUp * calmUp})` : `rgba(0,150,170,${.17 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, -.4, .4, g.x0 > 0 || g.x1 < 1 ? -g.h * .08 : 0, .3, W, H, k); }
@@ -356,23 +358,32 @@ async function readPage(since, quiet, handThere, uncovered) {
 let want = null, preparing = false, making = false; // making: someone is waiting for this voice
 const loaded = {}, needVoice = name => loaded[name] = loaded[name] || voiceW.call('voice', { name }).then(v => { voiceOk = true; if (!playing && src) restMood(); return v; }).catch(e => { loaded[name] = null; throw e; });
 const key = (lang, text) => voiceFor(lang) + '|' + prefs.pace + '|' + text, soundOf = (s, i) => sounds.get(key(s.lang, s.parts[i]));
-const AHEAD = 2, effort = lang => { const m = log.make.filter(x => x[3] === lang).slice(-6), sec = m.reduce((n, x) => n + x[1], 0); return sec ? m.reduce((n, x) => n + x[2], 0) / sec : .8; }; // seconds of work for a second of speech
+const AHEAD = 2, effort = lang => { const m = log.make.filter(x => x[3] === lang).slice(-6), sec = m.reduce((n, x) => n + x[1], 0); return sec ? m.reduce((n, x) => n + x[2], 0) / sec : before[lang] || .8; }; // seconds of work for a second of speech
+// How long this took last time, so a slow device knows from the first page on.
+const before = {}; try { Object.assign(before, JSON.parse(localStorage.getItem('point-and-read-effort') || '{}')); } catch (e) { }
+const slowOne = lang => (before[lang] || log.make.some(m => m[3] === lang)) && effort(lang) > .6;
+// Into which pieces is a sentence made? On a slow device all are short: the first is heard sooner, and none keeps the next wish waiting for long.
+function cut(s, soon) {
+  const slow = slowOne(s.lang); let parts = OCR.pieces(s.text, s.lang, soon || slow); s.short = soon || slow;
+  if (slow && s.lang === 'en') for (let i = 0; i < parts.length;) { const two = OCR.pieces(parts[i], 'en', true); if (two.length > 1) parts.splice(i, 1, ...two); else i++; }
+  return parts;
+}
 // Can the next part be made while this one is heard? If not, it has to be ready before.
 const keepsUp = (s, i) => effort(s.lang) * s.parts[i].length < s.parts[i - 1].length * .6;
 function nextPart() {
-  if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang, log.make.some(m => m[3] === s.lang) && effort(s.lang) > .6);
+  if (!page) return null; for (const s of page.sentences) if (!s.parts || !s.short && slowOne(s.lang) && !s.parts.some((_, i) => soundOf(s, i))) s.parts = cut(s);
   if (making && lost && active !== want) return null;
   const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
   // The whole page is being read: have the next two sentences ready, or every full stop becomes a long silence. Nothing else is made meanwhile.
   if (onward && want === active) {
     const k = page.sentences.findIndex(s => s === want || OCR.alike(s.text, want.text) > .55), next = k < 0 ? [] : page.sentences.slice(k + 1).filter(s => !s.bad).slice(0, 2);
-    for (const s of next) { if (effort(s.lang) > .8 && !soundOf(s, 0) && !s.short) { s.short = true; s.parts = OCR.pieces(s.text, s.lang, true); } const i = first(s); if (i >= 0) return [s, i]; } return null;
+    for (const s of next) { if (effort(s.lang) > .8 && !soundOf(s, 0) && !s.short) s.parts = cut(s, true); const i = first(s); if (i >= 0) return [s, i]; } return null;
   }
   if (lost) return null; // the page is being turned: do not spend time on the old one
   if (rest && page.sentences.includes(rest.s) && !rest.s.bad && !soundOf(rest.s, 0)) return [rest.s, 0]; // the finger is there already
   // Making voices is the hottest work, so only beginnings are made ahead; the rest of a sentence is made while its beginning is heard.
   // A slow device gets more of them ready, a quick one makes them when the finger comes.
-  const at = page.sentences.indexOf(lastHit), n = s => effort(s.lang) > .8 ? 8 : AHEAD, ahead = page.sentences.filter((s, i) => !s.bad && (i < n(s) || i === at + 1));
+  const at = page.sentences.indexOf(lastHit), n = s => effort(s.lang) > .8 ? 8 : AHEAD, next = i => at >= 0 && (i === at + 1 || i === at + 2 && slowOne(page.sentences[i].lang)), ahead = page.sentences.filter((s, i) => !s.bad && next(i)).concat(page.sentences.filter((s, i) => !s.bad && !next(i) && i < n(s))); // the sentences after the one just heard come first
   for (const s of ahead) if (!soundOf(s, 0)) return [s, 0];
   for (const s of ahead) { const i = s.bad ? -1 : first(s); if (i > 0 && !keepsUp(s, i)) return [s, i]; } return null;
 }
@@ -389,14 +400,14 @@ let nowMaking = null; log.make = []; // letters, seconds of speech, seconds of w
 async function synth(text, lang) {
   const name = voiceFor(lang), id = key(lang, text), slow = PACE[prefs.pace]; if (sounds.has(id)) return sounds.get(id); await needVoice(name);
   let t = text; if (lang === 'en') { t = t.replace(/[A-Za-z]{2,}/g, w => (w.match(/[A-Z]/g) || []).length > 1 ? w.toLowerCase() : w); t = t.replace(/\b(blvd|rd|ave|ln|hwy|pkwy|xing|ped)\b\.?/gi, w => SIGNS[w.toLowerCase().replace('.', '')]).replace(/([a-z]) dr\b\.?$/i, '$1 Drive'); if (!/[.!?,;:]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
-  nowMaking = id; let late; const a = await Promise.race([voiceW.call('speak', { name, text: t, lang, slow }), new Promise((_, no) => { late = setTimeout(() => { const e = new Error('the voice stopped answering'); broke(e, 'voice'); no(e); }, 30e3); })]).finally(() => { nowMaking = null; clearTimeout(late); }); work.voice += a.ms; log.make.push([t.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2), lang]); if (log.make.length > 12) log.make.shift(); sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
+  nowMaking = id; let late; const a = await Promise.race([voiceW.call('speak', { name, text: t, lang, slow }), new Promise((_, no) => { late = setTimeout(() => { const e = new Error('the voice stopped answering'); broke(e, 'voice'); no(e); }, 30e3); })]).finally(() => { nowMaking = null; clearTimeout(late); }); work.voice += a.ms; log.make.push([t.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2), lang]); if (log.make.length > 12) log.make.shift(); before[lang] = +effort(lang).toFixed(2); try { localStorage.setItem('point-and-read-effort', JSON.stringify(before)); } catch (e) { } sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
 }
 // restAt = when the finger stopped moving (or the tap)
 let turn = 0, onward = false;
 async function speak(s, restAt, how, onend) {
   if (stuck) return mood(stuck);
-  stopVoice(); const my = ++turn; active = s; want = s; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
-  if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = OCR.pieces(s.text, s.lang, true); const parts = s.parts;
+  stopVoice(); const my = ++turn; active = s; want = s; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = cut(s); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
+  if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = cut(s, true); const parts = s.parts;
   making = !prepared; if (!prepared) { mood('wait'); say('Preparing the voice…'); }
   // Reading the page once more can wait. Two heavy jobs at once make the voice late, most of all on a warm phone.
   if (!prepared && reading && !reading.fresh && !reading.halted) { reading.halted = reading.later = true; readerW.halt(reading.turn); }
@@ -462,8 +473,8 @@ async function watch() {
     const idle = performance.now() - usedAt; if (src === video && idle > OFF) { log.autoOff = (log.autoOff || 0) + 1; const open = !$('parents').hidden; $('stop').onclick(); if (open) grown(true); }
     // Look only as often as needed, to keep the phone cool: often while a hand is there or the page moves, seldom when all is quiet.
     // The page itself is followed more often than the finger is searched for: that is cheap, and keeps the marks on the words while the book or phone moves.
-    const hand = performance.now() - handAt < 900, settled = hand && rest && rest.s === lastHit, slow = busy ? 200 : making ? 200 : idle > IDLE ? 600 : playing ? 250 : settled ? 180 : hand ? 90 : page && !lost ? (calm > 6 ? 250 : 150) : 100;
-    const moving = page && !lost && marksUp > 0 && performance.now() - movedAt < 700, quick = moving && playing ? 90 : slow, // only a sentence that is being read needs marks that keep up; the thin lines step back while things move
+    const hand = performance.now() - handAt < 900, settled = hand && rest && rest.s === lastHit, slow = making ? 900 : busy ? 200 : idle > IDLE ? 600 : playing ? 250 : settled ? 180 : hand ? 90 : page && !lost ? (calm > 6 ? 250 : 150) : 100;
+    const moving = !making && page && !lost && marksUp > 0 && performance.now() - movedAt < 700, quick = making ? 450 : moving && playing ? 90 : slow, // only a sentence that is being read needs marks that keep up; the thin lines step back while things move
       due = fingerAt + slow - performance.now(), brief = quick < slow && due > quick * .5, gap = brief ? quick : Math.max(0, Math.min(slow, due + performance.now() - lookedAt));
     await sleep(Math.max(15, gap - (performance.now() - lookedAt))); lookedAt = performance.now(); if (!src || !size()[0] || document.hidden || !$('parents').hidden) { await sleep(150); continue; }
     try { const from = src, t = performance.now(), r = await snap({ brief }); r.brief = brief; if (!brief) fingerAt = lookedAt; if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.lookMs = spent.length ? spent[0].map((_, i) => Math.round(spent.map(x => x[i]).sort((a, b) => a - b)[spent.length >> 1])) : null; log.speed.looksPerSec = +(40e3 / (performance.now() - watchedAt)).toFixed(1); watchedAt = performance.now(); watched = []; report(); } }

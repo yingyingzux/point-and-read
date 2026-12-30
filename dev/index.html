@@ -62,6 +62,7 @@ b.zh{display:block;font-size:1em;line-height:1.1}
 #mood[data-is=dark] svg{animation:breathe 1.4s ease-in-out infinite}
 #mood[data-is=again]:disabled svg{animation:flat 1.7s ease-in-out infinite}@keyframes flat{0%,15%{transform:rotate(-24deg) scaleX(.55)}55%,100%{transform:none}}
 #pic>#poke{inset:auto;left:0;top:0;width:0;height:0;pointer-events:none;opacity:0;transition:opacity .3s}#pic>#poke.on{opacity:1}
+#view.beat{animation:glowbeat .6s ease-in-out infinite alternate}@keyframes glowbeat{to{opacity:.4}}
 #poke svg{position:absolute;left:-26px;top:-4px;width:64px;height:64px;fill:var(--sun);filter:drop-shadow(0 0 2px #083f47) drop-shadow(0 2px 4px rgba(0,0,0,.55))}#poke.on svg{animation:poke .95s ease-in-out infinite}
 @keyframes poke{0%,100%{transform:translateY(12px)}45%{transform:none}}
 #mood[data-is=point] svg,#mood[data-is=book] svg{animation:nod 1.6s ease-in-out infinite}
