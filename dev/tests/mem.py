@@ -4,6 +4,9 @@ import asyncio,subprocess,shutil,sys,json
 from playwright.async_api import async_playwright
 P,L=sys.argv[1],int(sys.argv[2]);D=f'/tmp/mem{P}';shutil.rmtree(D,ignore_errors=True);shutil.copytree('/home/user/host/point-and-read',D+'/point-and-read')
 w=D+'/point-and-read/worker.js';s=open(w).read();open(w,'w').write("{const M=WebAssembly.Memory;WebAssembly.Memory=function(d){if(d.shared&&d.maximum>%d*16)throw new RangeError('Out of memory');return new M(d)};WebAssembly.Memory.prototype=M.prototype}\n"%L+s)
+import hashlib;sha=lambda f:hashlib.sha256(open(f,'rb').read()).hexdigest()[:20]
+A=D+'/point-and-read/';o=sha('/home/user/host/point-and-read/worker.js');h0=sha(A+'index.html');t=open(A+'index.html').read().replace(o,sha(w));open(A+'index.html','w').write(t) # the app saves only files with the expected fingerprint
+t=open(A+'sw.js').read().replace(o,sha(w)).replace(h0,sha(A+'index.html'));open(A+'sw.js','w').write(t)
 async def m():
     v=subprocess.Popen(['python3','-m','http.server',P,'-d',D],stdout=-3,stderr=-3);await asyncio.sleep(1)
     async with async_playwright() as p:

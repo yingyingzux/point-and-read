@@ -11,26 +11,39 @@ async function makeRoom(sizes) {
   for (const mb of sizes) try { heap = new Memory({ initial: 256, maximum: mb * 16, shared: true }); room = mb; return; } catch (e) { }
   threads = ort.env.wasm.numThreads = 1;
   // This core file is not part of the normal download, so keep it for use without internet.
-  try { const url = base + 'lib/ort-wasm-simd.wasm'; for (const k of await caches.keys()) if (/^point-and-read-v/.test(k)) { const c = await caches.open(k), p = new URL(url).pathname; if (!await c.match(p)) { const r = await fetch(url); if (r.ok) await c.put(p, r); } } } catch (e) { }
+  if (spare) try { const url = base + 'lib/ort-wasm-simd.wasm', c = await caches.open('point-and-read-files'), k = base + '.saved/' + spare; if (!await c.match(k)) { const r = await fetch(url), buf = await r.arrayBuffer(); if (r.ok && await right(buf, spare)) await c.put(k, new Response(buf, { headers: { 'Content-Type': 'application/wasm' } })); } } catch (e) { }
 }
-importScripts('lib/ort.wasm.min.js', 'lib/words.js', 'ocr.js', 'tts.js');
-let base, manifest, threads = 1, opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+const V = location.search; // this page's version, see sw.js
+importScripts('lib/ort.wasm.min.js' + V, 'lib/words.js' + V, 'ocr.js' + V, 'tts.js' + V);
+let spare, base, manifest, threads = 1, opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
 const engines = {}; let reader = null;
 
+const right = async (bytes, sha) => !sha || !self.crypto || !crypto.subtle || [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(b => b.toString(16).padStart(2, '0')).join('').startsWith(sha);
+// A file is saved only when its contents are right, and a damaged saved one is fetched again.
 async function load(name) {
   const m = manifest[name]; const out = new Uint8Array(m.size); let at = 0, cache = null;
   try { cache = await caches.open('point-and-read-models-1'); } catch (e) { }
-  for (const p of m.parts) {
-    const url = base + p; let r = null, hit = false;
-    try { r = cache && await cache.match(url); hit = !!r; } catch (e) { }
-    if (!r) { r = await fetch(url); if (!r.ok) throw new Error('Could not download ' + p + ' (' + r.status + ')'); }
-    const start = at; let told = performance.now();
-    if (hit || !r.body) { const buf = new Uint8Array(await r.arrayBuffer()); out.set(buf, at); at += buf.length; }
-    else for (const rd = r.body.getReader(); ;) { // piece by piece, so the number on the screen keeps moving
-      const { done, value } = await rd.read(); if (done) break; if (at + value.length > m.size) throw new Error('Could not download ' + p + ' (size)'); out.set(value, at); at += value.length;
-      if (performance.now() - told > 250) { told = performance.now(); postMessage({ progress: name, done: at, size: m.size }); }
+  for (let i = 0; i < m.parts.length; i++) {
+    const p = m.parts[i], sha = m.sha && m.sha[i], url = base + p, start = at; let done = false;
+    try {
+      const r = cache && await cache.match(url);
+      if (r) {
+        const buf = new Uint8Array(await r.arrayBuffer()), known = r.headers.get('X-Right') === sha;
+        if (start + buf.length <= m.size && (known || await right(buf, sha))) { out.set(buf, start); at = start + buf.length; done = true; if (!known && sha) await cache.put(url, new Response(buf, { headers: { 'X-Right': sha } })); }
+        else await cache.delete(url);
+      }
+    } catch (e) { }
+    for (let go = 0; !done; go++) {
+      const r = await fetch(url, go ? { cache: 'reload' } : {}); if (!r.ok) throw new Error('Could not download ' + p + ' (' + r.status + ')');
+      at = start; let told = performance.now(), fits = true;
+      if (!r.body) { const buf = new Uint8Array(await r.arrayBuffer()); fits = at + buf.length <= m.size; if (fits) { out.set(buf, at); at += buf.length; } }
+      else for (const rd = r.body.getReader(); ;) { // piece by piece, so the number on the screen keeps moving
+        const { done: end, value } = await rd.read(); if (end) break; if (at + value.length > m.size) { fits = false; rd.cancel(); break; } out.set(value, at); at += value.length;
+        if (performance.now() - told > 250) { told = performance.now(); postMessage({ progress: name, done: at, size: m.size }); }
+      }
+      done = fits && await right(out.subarray(start, at), sha); if (!done && go) throw new Error('Could not download ' + p + ' (not the expected file)');
+      if (done && cache) try { await cache.put(url, new Response(out.subarray(start, at), { headers: { 'X-Right': sha || '' } })); } catch (e) { cache = null; }
     }
-    if (cache && !hit) try { await cache.put(url, new Response(out.subarray(start, at))); } catch (e) { cache = null; }
     postMessage({ progress: name, done: at, size: m.size });
   }
   if (at !== m.size) throw new Error('Could not download ' + name + ' (cut short)');
@@ -44,7 +57,7 @@ async function tidy() {
   } catch (e) { }
 }
 // Voices keep one copy of their numbers instead of two: half the memory, same speed and sound.
-const env = { load, opts: { ...opts, extra: { session: { disable_prepacking: '1' } } }, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js'); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js'); return self.pinyinPro; } };
+const env = { load, opts: { ...opts, extra: { session: { disable_prepacking: '1' } } }, phonemize: (...a) => { if (!self.phonemize) importScripts('lib/phonemizer.js' + V); return self.phonemize(...a); }, get PP() { if (!self.pinyinPro) importScripts('lib/pinyin-pro.js' + V); return self.pinyinPro; } };
 const make = {
   duo: () => TTS.matcha(env, { tokens: 'duo.txt', model: 'duo.onnx', vocoder: 'voc16.onnx', rate: 16000, fix: 1, pace: 1.05, noise: 0, groups: 1 }),
   kit: () => TTS.kitten(env, { tokens: 'kit.txt', model: 'kit.onnx', style: 'kit.bin', speed: 0.85 })
@@ -54,10 +67,10 @@ const SLOW = 1.12; // slightly slower than normal speech
 const memory = () => ({ mb: heap ? Math.round(heap.buffer.byteLength / 1048576) : 0, room, threads });
 const jobs = {
   init(m) {
-    base = m.base; manifest = m.manifest; 
+    base = m.base; manifest = m.manifest; spare = m.spare;
     threads = self.crossOriginIsolated ? Math.min(2, navigator.hardwareConcurrency || 1) : 1; // a third core makes nothing faster here, only warmer
     ort.env.wasm.numThreads = threads; ort.env.wasm.wasmPaths = base + 'lib/'; ort.env.logLevel = 'error'; env.ort = ort;
-    tidy();
+    if (!spare) tidy(); // on a website sw.js does this
     return { threads };
   },
   memory,

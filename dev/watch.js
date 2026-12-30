@@ -3,7 +3,7 @@
 // Browsers that cannot draw pictures off the screen thread load this file into the page instead.
 self.WATCH = (() => {
 'use strict';
-const inWorker = typeof document === 'undefined'; if (inWorker) importScripts('track.js');
+const inWorker = typeof document === 'undefined'; if (inWorker) importScripts('track.js' + location.search);
 const newCanvas = (w, h) => { if (inWorker) return new OffscreenCanvas(w, h); const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1], LONG = 640;
 let base, hand = null, files, Landmarker, kind = '', trial = null, last = 0;

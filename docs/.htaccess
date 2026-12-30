@@ -1,0 +1,9 @@
+# Apache servers: send the two big program files compressed (20 MB become 6 MB on a first visit).
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+</IfModule>
+<IfModule mod_filter.c>
+  <IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE application/wasm
+  </IfModule>
+</IfModule>

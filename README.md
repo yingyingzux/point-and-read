@@ -37,3 +37,11 @@ ln -s ~/point-and-read/docs ~/example.com/point-and-read
 
 Then open `https://example.com/point-and-read/`. To update later: `git -C ~/point-and-read pull`.
 The camera and offline use need https.
+Serve the files as they are: the app saves only files whose contents match the list in `docs/sw.js`, so an edited or minified copy will not work offline.
+
+## Updates 更新
+
+People who already use it download only the files that changed. The new version is saved in the background and used the next time the app is opened; whoever is reading is not interrupted. If the download fails or there is no internet, the saved version stays.
+已经在用的人只下载有变化的文件。新版在后台存好，下次打开才换上，不会打断正在读的人。
+
+Licences of everything used: `docs/licences.txt`.
