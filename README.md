@@ -44,4 +44,10 @@ Serve the files as they are: the app saves only files whose contents match the l
 People who already use it download only the files that changed. The new version is saved in the background and used the next time the app is opened; whoever is reading is not interrupted. If the download fails or there is no internet, the saved version stays.
 已经在用的人只下载有变化的文件。新版在后台存好，下次打开才换上，不会打断正在读的人。
 
-Licences of everything used: `docs/licences.txt`.
+## Licence 许可
+
+Copyright (C) 2026 yingyingzux. Point and Read is free software under the [GNU General Public License, version 3](LICENSE).
+You may use it, change it and pass it on, also for money. Whoever passes on a version, changed or not, must offer its source code under the same licence.
+可以用，可以改，可以转发，也可以收费；但把它（原版或改过的）发给别人时，必须用同样的许可公开代码。
+
+The voices, models and libraries made by others keep their own licences: see [docs/licences.txt](docs/licences.txt).

@@ -1,4 +1,10 @@
-Point and Read is built with the work of others. Thank you.
+Point and Read 点读
+Copyright (C) 2026 yingyingzux
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3, as published by the Free Software Foundation. It comes WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The full text is at the end of this file.
+Source: https://github.com/yingyingzux/point-and-read
+
+It is built with the work of others, listed here, who keep their own licences. Thank you.
 
 GNU General Public License, version 3
   espeak-ng, inside lib/phonemizer.js. Source: https://github.com/espeak-ng/espeak-ng and https://github.com/xenova/phonemizer.js
