@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 22, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 23, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -33,31 +33,90 @@ function progress(m) {
 }
 
 // ---- sound ----
-// Speech goes through one ordinary <audio> element, unlocked by the first tap. On iPhone and iPad this
-// keeps working while the camera is on and when the silent switch is on, which Web Audio may not.
+// Speech goes through one sound line (Web Audio) that stays open while the camera is on. An ordinary <audio> element starts anew for every
+// sentence, and on a warm iPhone that took one to four seconds, or no sound came at all. The element is still there for devices
+// where the line would obey the silent switch, and for when the line gets stuck.
 const out = new Audio(); out.setAttribute('playsinline', ''); let unlocked = false, unlocking = false, playing = null, urls = [];
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1, Line = window.AudioContext || window.webkitAudioContext;
+let line = null, lineOk = !!Line && (!IOS || !!navigator.audioSession), node = null, stalls = 0; const mp3s = new Map(), starts = log.starts = []; // starts: way, milliseconds until the sound really ran
+function openLine() {
+  if (!lineOk) return; if (!line) try {
+    // A phone call or Siri stops the line. Another speaker or headset may do so for a moment only: then the sentence simply goes on.
+    line = new Line(); line.onstatechange = () => { const me = playing, l = line; if (me && me.on && me.line && l.state !== 'running') setTimeout(() => { if (playing === me && line === l && l.state !== 'running') { l.resume().catch(() => { }); setTimeout(() => { if (playing === me && l.state !== 'running') hush(); }, 400); } }, 250); };
+  } catch (e) { lineOk = false; return void fail('sound', e); }
+  if (line.state !== 'running') line.resume().catch(() => { });
+}
+// Given up on the line? A new one gets one more chance: when someone taps for sound, or the app comes back to the front.
+function newLine() { if (lineOk || !Line || IOS && !navigator.audioSession) return; if (line) line.close().catch(() => { }); line = node = null; stalls = 2; lineOk = true; openLine(); }
+const lineRests = () => { if (line && line.state === 'running') line.suspend().catch(() => { }); };
+const ticks = async ms => { const t = line.currentTime; for (const end = performance.now() + ms; performance.now() < end;) { if (line.state === 'running' && line.currentTime > t) return true; await sleep(15); } return false; };
+// Is the line really running? iOS sometimes says so while its clock stands still. Closing and opening it again helps then.
+let asked = null; const lineRuns = () => asked = asked || askLine().finally(() => { asked = null; });
+async function askLine() {
+  if (!lineOk || !line) return false; openLine(); if (await ticks(150)) { stalls = 0; unlocked = true; $('sound').hidden = true; return true; }
+  try { await Promise.race([line.suspend().then(() => line.resume()), sleep(250)]); } catch (e) { } if (await ticks(250)) { unlocked = true; return true; }
+  log.lineStuck = (log.lineStuck || 0) + 1; if (++stalls > 2) lineOk = false; return false;
+}
+// The voices speak at 16 or 24 kHz, the line runs at 44 or 48. Browsers fill the steps between with straight lines, which sounds a little rough; this keeps the voice clean.
+const curve = new Float32Array(33 * 256); for (let p = 0; p < 256; p++) for (let i = 0; i < 33; i++) { const x = i - 16 - p / 256, w = Math.abs(x) < 16 ? .5 + .5 * Math.cos(Math.PI * x / 16) : 0; curve[p * 33 + i] = w * (Math.abs(x) < 1e-6 ? .96 : Math.sin(Math.PI * .96 * x) / (Math.PI * x)); }
+function smooth(pcm, from, to) {
+  if (from === to) return pcm; const n = Math.floor(pcm.length * to / from), y = new Float32Array(n), N = pcm.length;
+  for (let i = 0; i < n; i++) { const q = Math.round(i * from / to * 256), a = (q >> 8) - 16, o = (q & 255) * 33; let v = 0; for (let j = Math.max(0, -a), e = Math.min(33, N - a); j < e; j++) v += pcm[a + j] * curve[o + j]; y[i] = v; } return y;
+}
+async function soundFrom(pcm, rate) {
+  if (typeof pcm !== 'string') { const x = smooth(pcm, rate, line.sampleRate), b = line.createBuffer(1, x.length, line.sampleRate); b.getChannelData(0).set(x); return b; }
+  if (!mp3s.has(pcm)) mp3s.set(pcm, await line.decodeAudioData(Uint8Array.from(atob(pcm.slice(pcm.indexOf(',') + 1)), c => c.charCodeAt(0)).buffer)); return mp3s.get(pcm);
+}
+function quiet() { // stops whatever sounds, without a click
+  if (node) { const { src, gain } = node; node = null; src.onended = null; try { gain.gain.setTargetAtTime(0, line.currentTime, .008); src.stop(line.currentTime + .05); } catch (e) { } }
+  out.onended = out.onerror = out.onpause = null; if (!out.paused && !unlocking) out.pause();
+}
+function onLine(buf, onend) {
+  quiet(); const src = line.createBufferSource(), gain = line.createGain(), me = node = { src, gain, at: line.currentTime + .005 }; src.buffer = buf; src.connect(gain).connect(line.destination); src.onended = () => { if (node === me) { node = null; onend && onend(); } }; src.start(me.at); return me;
+}
+// How far is the sentence that is being heard? In seconds, or -1 when nothing is heard yet.
+const heardFor = () => !playing || !playing.on ? -1 : playing.line ? line.currentTime - playing.at - (line.outputLatency || line.baseLatency || 0) : out.currentTime;
 function wavUrl(pcm, rate) {
   const b = new DataView(new ArrayBuffer(44 + pcm.length * 2)), str = (o, t) => [...t].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
   str(0, 'RIFF'); b.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); str(36, 'data'); b.setUint32(40, pcm.length * 2, true);
   for (let i = 0; i < pcm.length; i++) b.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 32767, true);
   const u = URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' })); urls.push(u); if (urls.length > 6) URL.revokeObjectURL(urls.shift()); return u;
 }
-// Call from a tap. Plays a moment of silence so later sentences may start by themselves.
+// Call from a tap: only then a phone lets the page make sounds, and later sentences may start by themselves.
 function audio() {
   try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { }
-  if (unlocked || unlocking || playing) return; unlocking = true; out.src = wavUrl(bell, 24000); // she hears it, so everyone knows the sound works
+  openLine(); if (unlocked || unlocking || playing) return; unlocking = true; out.src = wavUrl(lineOk ? new Float32Array(600) : bell, 24000); if (lineOk) small(bell); // she hears it, so everyone knows the sound works
   out.play().then(() => { unlocked = true; $('sound').hidden = true; }).catch(e => { log.device.unlock = e.name; }).then(() => { unlocking = false; });
 }
-function stopVoice() { turn++; making = false; speaking = null; if (playing) { playing = null; out.pause(); } }
+function stopVoice() { turn++; making = false; speaking = null; if (playing) { playing = null; quiet(); } }
 function hush() { stopVoice(); active = null; dirty = true; list(); if (page && page.sentences.length) say(READY); restMood(); }
 const READY = 'Point under a sentence, or tap one.';
-function play(pcm, rate, onend) {
-  if (playing) out.pause(); hinting = 0; const me = playing = {}; out.src = typeof pcm === 'string' ? pcm : wavUrl(pcm, rate); out.volume = 1;
-  out.onended = () => { if (playing === me) { playing = null; onend && onend(); } };
+// Answers true once the sound is really running. Until then the screen does not say so.
+async function play(pcm, rate, onend) {
+  quiet(); hinting = 0; const me = playing = { on: false }, t0 = performance.now(), begun = how => { me.on = true; log.soundStarts = (log.soundStarts || 0) + 1; starts.push([how, Math.round(performance.now() - t0)]); if (starts.length > 12) starts.shift(); $('sound').hidden = true; return true; };
+  const over = () => { if (playing === me) { playing = null; onend && onend(); } };
+  if (lineOk && line) try {
+    const runs = await lineRuns(); if (playing !== me) return false; const buf = runs && await soundFrom(pcm, rate); if (playing !== me) return false;
+    if (buf) { me.line = true; me.at = onLine(buf, over).at; if (await ticks(300)) { if (playing !== me) return false; setTimeout(() => { if (playing === me) { quiet(); over(); } }, buf.duration * 1000 + 1500); return begun('line'); } if (playing !== me) return false; quiet(); me.line = false; }
+  } catch (e) { me.line = false; fail('sound', e); if (playing !== me) return false; }
+  out.src = typeof pcm === 'string' ? pcm : wavUrl(pcm, rate); out.volume = 1; out.onended = over;
   // A phone call, Siri or a pulled-out headset stops the sound from outside. Then nothing is being read any more.
-  const cut = () => { if (playing === me && !out.ended) hush(); }; out.onerror = cut; out.onpause = () => { if (out.paused) cut(); }; setTimeout(() => { if (playing === me && out.paused) cut(); }, pcm.length / rate * 1000 + 2000);
-  return out.play().then(() => { log.soundStarts = (log.soundStarts || 0) + 1; $('sound').hidden = true; return true; })
-    .catch(e => { if (e.name === 'AbortError') return false; if (playing === me) playing = null; log.device.blocked = e.name; $('sound').hidden = false; report(); return false; });
+  const cut = () => { if (playing === me && !out.ended) hush(); }; out.onerror = cut; out.onpause = () => { if (out.paused) cut(); }; if (typeof pcm !== 'string') setTimeout(() => { if (playing === me && out.paused) cut(); }, pcm.length / rate * 1000 + 6000);
+  try {
+    // Said to play, but its clock stands still? Once more from the start; then ask for a tap instead of showing "Listen" in silence.
+    for (const patience of [1200, 3000]) {
+      let refused = null; const pause = out.onpause; out.onpause = null; out.play().then(() => { if (playing === me) out.onpause = pause; }, e => { refused = e; });
+      for (const t = performance.now(); playing === me && !refused && !(out.currentTime > 0) && !out.ended && performance.now() - t < patience;) await sleep(20);
+      if (playing !== me) return false; if (refused && refused.name !== 'AbortError') throw refused; if (out.currentTime > 0 || out.ended) return begun('tag');
+      log.startedAgain = (log.startedAgain || 0) + 1; out.onpause = null; out.load();
+    }
+    throw Object.assign(new Error('no sound'), { name: 'Silent' });
+  } catch (e) { if (playing !== me) return false; quiet(); playing = null; making = false; log.device.blocked = e.name; $('sound').hidden = false; report(); return false; }
+}
+// Small sounds and hints: nothing waits for them, and any sentence cuts them short.
+function small(pcm, rate = 24000) {
+  if (lineOk && line) return void (async () => { if (!await lineRuns()) return; const b = await soundFrom(pcm, rate); if (!playing) onLine(b); })().catch(() => { hinting = 0; });
+  out.onended = out.onerror = out.onpause = null; out.src = typeof pcm === 'string' ? pcm : wavUrl(pcm, rate); out.play().catch(() => { hinting = 0; });
 }
 // Three small sounds of one family, soft like a music box: the page is ready, your finger is seen, try once more.
 const chime = (notes, len, loud) => { const r = 24000, p = new Float32Array(r * len); for (const [f, d, v = 1] of notes) for (let i = d * r | 0; i < p.length; i++) { const t = i / r - d; p[i] += loud * v * Math.min(1, t / .006) * (Math.exp(-t * 8) * Math.sin(2 * Math.PI * f * t) + .28 * Math.exp(-t * 15) * Math.sin(2 * Math.PI * f * 3 * t)); } for (let i = 0; i < 480; i++) p[p.length - 1 - i] *= i / 480; return p; };
@@ -67,7 +126,7 @@ let hinting = 0, waitAt = 0, waitTold = false, hintedAt = {};
 const spoken = (k, lang) => { const s = window.SPOKEN && window.SPOKEN[k + '_' + (lang || (prefs.read === 'both' ? ZH ? 'zh' : 'en' : prefs.read))]; return s && { url: 'data:audio/mpeg;base64,' + s[0], sec: s[1] }; };
 function hint(k, rest = 2e4) {
   const now = performance.now(), s = spoken(k); if (!s || playing || !unlocked || now < hinting || now - (hintedAt[k] || -1e9) < rest) return false;
-  hintedAt[k] = now; hinting = now + s.sec * 1000 + 300; out.onended = out.onerror = out.onpause = null; out.src = s.url; out.play().catch(() => { hinting = 0; }); log.hints = (log.hints || 0) + 1; return true;
+  hintedAt[k] = now; hinting = now + s.sec * 1000 + 300; small(s.url); log.hints = (log.hints || 0) + 1; return true;
 }
 // Once in a wait that lasts, never again in the same one. The other hints are said when their picture has stood there for a while.
 setInterval(() => {
@@ -75,9 +134,9 @@ setInterval(() => {
   if (/^(look|wait)$/.test(m)) { if (!waitAt) { waitAt = now; waitTold = false; } if (!waitTold && now - waitAt > 3000 && hint(!readerOk || !voiceOk ? 'load' : m, 1e4)) waitTold = true; return; }
   if (now - moodAt > 700) waitAt = 0; if (/^(book|near|dark)$/.test(m) && now - moodAt > (m === 'book' ? 3500 : 2500)) hint(m, 3e4);
 }, 250);
-const note = pcm => { if (playing || making || !unlocked || performance.now() < hinting) return; out.src = wavUrl(pcm, 24000); out.play().catch(() => { }); }; // only a small sign: nothing waits for it
-const ding = () => { if (!playing) play(bell, 24000); };
-$('sound').onclick = () => { unlocked = unlocking = false; playing = null; if (active) speak(active, performance.now(), 'tap'); else play(bell, 24000); };
+const note = pcm => { if (playing || making || !unlocked || performance.now() < hinting) return; small(pcm); }; // only a small sign: nothing waits for it
+const ding = () => { if (!playing && unlocked) { hinting = 0; small(bell); } };
+$('sound').onclick = () => { unlocked = unlocking = false; playing = null; newLine(); audio(); if (active) speak(active, performance.now(), 'tap'); };
 
 // ---- picture source and page state ----
 const view = $('view'), vx = view.getContext('2d'), video = $('video');
@@ -109,7 +168,7 @@ const restMood = () => {
   if (stuck) return mood(stuck);
   const now = performance.now(), dark = light < 34, turned = jumped || turnedAt > badAt - 400, short = badAt && now - badAt < 2500 && !turned; // nothing moved, only the light: it is the same page and soon known again
   const none = noBook();
-  if (active && playing) return mood('talk');
+  if (active && playing && playing.on) return mood('talk');
   mood(active || !readerOk || page && page.sentences.length && !voiceOk ? 'wait' : !page ? dark ? 'dark' : none ? 'book' : 'look' : lost || badAt && turned ? short && page.sentences.length ? 'point' : dark ? 'dark' : none ? 'book' : 'look' : page.sentences.length ? 'point' : dark ? 'dark' : voids < 2 && busy ? 'look' : lastLines > 2 ? 'near' : none ? 'book' : 'look');
 };
 function show(play) { $('home').hidden = play; $('play').hidden = !play; grown(false); $('nocam').hidden = true; if (play) $('play').removeAttribute('data-room'); dirty = true; }
@@ -132,13 +191,13 @@ const grown = open => { $('parents').hidden = !open; for (const id of ['home', '
 const top2 = $('top2'), tx = top2.getContext('2d');
 const ease = (now, to, dt, up, down) => { const d = to - now, k = 1 - Math.exp(-dt / (d > 0 ? up : down)); return Math.abs(d) < .01 ? to : now + d * k; };
 // Looks at the page arrive a few times a second and a moment late. Between them the marks glide on at the speed the page had.
-const seenAt = []; let shownM = STILL, marksUp = 0, drawAt = 0, ring = null, ringUp = 0, painted = '';
+let wasFast = false; const seenAt = []; let shownM = STILL, marksUp = 0, drawAt = 0, ring = null, ringUp = 0, painted = '';
 function sawPage(H, t) { seenAt.push([H, t]); if (seenAt.length > 2) seenAt.shift(); if (seenAt.length < 2 || !page || !page.sentences.length) return;
-  const [p, q] = seenAt, [W] = size(), hs = page.sentences.flatMap(s => s.segs.map(g => g.h)).sort((a, b) => a - b), line = hs[hs.length >> 1] / W * 2, late = farApart(p[0], q[0]) / Math.max(30, q[1] - p[1]) * 130; if (late > line * .3) slidAt = t;
+  const [p, q] = seenAt, [W] = size(), hs = page.sentences.flatMap(s => s.segs.map(g => g.h)).sort((a, b) => a - b), line = hs[hs.length >> 1] / W * 2, late = farApart(p[0], q[0]) / Math.max(30, q[1] - p[1]) * 130; if (late > line * .3) slidAt = t; if (late > line * (wasFast ? .3 : .5)) { wasFast = true; fastAt = t; } else wasFast = false;
 }
 // How far may the marks lag behind the page now? In heights of a line. Fast: the thin lines step back until the page rests again.
 const corners = [[-.6, -.6], [.6, -.6], [.6, .6], [-.6, .6]], farApart = (A, B) => Math.max(...corners.map(([x, y]) => { const f = A => { const z = A[6] * x + A[7] * y + A[8]; return [(A[0] * x + A[1] * y + A[2]) / z, (A[3] * x + A[4] * y + A[5]) / z]; }, [a, b] = f(A), [c, d] = f(B); return Math.hypot(a - c, b - d); }));
-let slidAt = -1e4, calmUp = 1;
+let slidAt = -1e4, calmUp = 1, fastAt = -1e4, bandUp = 1;
 function settle(dt, now, W) {
   let P = M; const [p, q] = seenAt.length > 1 ? seenAt : []; if (q && q[0] === M && q[1] > p[1] && q[1] - p[1] < 300 && now - q[1] < 250) { const f = Math.min(1, (now - q[1]) / (q[1] - p[1])) * .8; P = M.map((v, i) => v + (v - p[0][i]) * f); }
   const far = farApart(shownM, P);
@@ -164,17 +223,23 @@ function lineUnder(all) {
 // Which word is heard now? The voice told when each one begins.
 let speaking = null; // { s, from, times }
 function wordNow() {
-  if (!speaking || !playing || !speaking.times) return null; const t = out.currentTime + .04; let at = -1; for (const [i, sec] of speaking.times) if (sec <= t) at = i; else break; if (at < 0) return null;
+  if (!speaking || !playing || !speaking.times) return null; const t = heardFor() + .04; if (t < .04) return null; let at = -1; for (const [i, sec] of speaking.times) if (sec <= t) at = i; else break; if (at < 0) return null;
   at += speaking.from; return OCR.wordsOf(speaking.s).find(w => at >= w.from && at < w.to) || null;
 }
-let word = null;
-// A small hand taps under a sentence on the book itself: under the first one, now and then, until something has been pointed at; and under the one that was not clear.
+let word = null, tipAt = -1e4, ripple = null; // ripple: where the glass was just ripple
+// A small hand taps under a sentence on the book itself: under the first one, and it stays there, until somebody has pointed for the first time on this device.
+// After that it only comes back under a sentence that was not clear.
+let knows = false; try { knows = !!localStorage.getItem('point-and-read-knows'); } catch (e) { }
+// Which sentence has the most free paper under it (up to three lines, the first such one)? There the hand hides no words.
+function roomUnder(all) {
+  const gs = all.flatMap(s => s.segs); let best = 0, most = -99; all.forEach((s, i) => { const g = s.segs[s.segs.length - 1], room = Math.min(3, ...gs.filter(o => o !== g).map(o => { const u = (o.cx - g.cx) * g.ux + (o.cy - g.cy) * g.uy, v = (o.cy - g.cy) * g.ux - (o.cx - g.cx) * g.uy; return v > g.h * .3 && Math.abs(u) < o.w / 2 + g.h * 2 ? (v - o.h / 2 - g.h / 2) / g.h : 9; })) + (s.text.length > 12 ? .3 : 0) - (g.cy > size()[1] * .8 ? 9 : 0); if (room > most + .2) { most = room; best = i; } }); return best;
+}
 let poked = '';
 function poke(now, W, H, k) {
-  const e = $('poke'), known = page && !lost && marksUp > .9 && page.sentences.length, on = known && (puzzled || !playing && !active && !rest && !page.book.used && calmUp > .9 && (now - page.shown) % 7000 > 1200 && (now - page.shown) % 7000 < 4000 && now - page.shown < 36000);
-  if (known && !page.shown) page.shown = now; if (known && (active || rest)) page.book.used = true;
+  const e = $('poke'), known = page && !lost && marksUp > .9 && page.sentences.length, on = known && bandUp > .5 && (puzzled || !knows && !playing && !active && !rest && now - page.shown > 700);
+  if (known && !page.shown) page.shown = now; if (!knows && playing && playing.on && active) { knows = true; try { localStorage.setItem('point-and-read-knows', '1'); } catch (e) { } }
   if (!on) { if (poked) { e.classList.remove('on'); poked = ''; } return; }
-  const s = puzzled && page.sentences.includes(puzzled) ? puzzled : page.sentences[0], g = s.segs[s.segs.length - 1], u = ((g.x0 + g.x1) / 2 - .5) * g.w, [x, y] = TRACK.map(shownM, g.cx + u * g.ux - g.h * .55 * g.uy, g.cy + u * g.uy + g.h * .55 * g.ux, W, H), at = `translate(${Math.round(x * k)}px,${Math.round(y * k)}px)`;
+  const s = puzzled && page.sentences.includes(puzzled) ? puzzled : page.sentences[page.free = page.free ?? roomUnder(page.sentences)], g = s.segs[s.segs.length - 1], u = ((g.x0 + g.x1) / 2 - .5) * g.w, [x, y] = TRACK.map(shownM, g.cx + u * g.ux - g.h * .55 * g.uy, g.cy + u * g.uy + g.h * .55 * g.ux, W, H), at = `translate(${Math.round(x * k)}px,${Math.round(y * k)}px)`;
   if (at !== poked) { e.style.transform = at; if (!poked) e.classList.add('on'); poked = at; }
 }
 function draw(now = performance.now()) {
@@ -184,34 +249,43 @@ function draw(now = performance.now()) {
   // Not sure where the page is? Then no mark at all is better than one in the wrong place.
   marksUp = ease(marksUp, page && !lost && !jumped && !(badAt && now - badAt > 150) ? 1 : 0, dt, 60, 25); settle(dt, now, W);
   calmUp = ease(calmUp, tip && (rest || active) || now - slidAt < 350 ? 0 : 1, dt, 160, 60);
+  // So fast that the colour would lie beside its words? Then it goes until the page rests, and comes back in the right place.
+  bandUp = ease(bandUp, now - fastAt < 500 ? 0 : 1, dt, 110, 70);
   const want = page ? page.sentences : [], next = rest && rest.s !== lastHit && !speaking ? rest.s : null; let busyNow = 0;
   for (const s of want) { const g = s.glow || 0; s.glow = ease(g, s === active ? 1 : s === next ? .55 : 0, dt, 50, 160); if (s.glow !== g) busyNow = 1; }
   const w = wordNow(); if (w !== word) { word = w; busyNow = 1; }
-  if (tip) { ring = ring && Math.hypot(ring.x - tip.x, ring.y - tip.y) < W * .12 ? { x: ring.x + (tip.x - ring.x) * (1 - Math.exp(-dt / 45)), y: ring.y + (tip.y - ring.y) * (1 - Math.exp(-dt / 45)) } : { ...tip }; } const r0 = ringUp; ringUp = ease(ringUp, tip && (rest || active) ? 1 : 0, dt, 50, 90); if (!ringUp) ring = null;
+  if (tip) tipAt = now; if (tip) { ring = ring && Math.hypot(ring.x - tip.x, ring.y - tip.y) < W * .12 ? { x: ring.x + (tip.x - ring.x) * (1 - Math.exp(-dt / 45)), y: ring.y + (tip.y - ring.y) * (1 - Math.exp(-dt / 45)) } : { ...tip }; } const r0 = ringUp; ringUp = ease(ringUp, (tip || now - tipAt < 450) && (rest || active) ? 1 : 0, dt, 50, 90); if (!ringUp) ring = null;
   // Chosen, but not heard yet: the sentence glows and fades until the voice starts. Lines that were just found show at once, before the page is ready.
-  const waits = active && !playing, beat = waits || puzzled || tapped ? .5 + .5 * Math.cos(now / 190) : 1, early = reading && reading.on && (!page || lost) ? reading.lines : [];
-  const state = [waits || puzzled || tapped || early.some(g => now - g.at < 300) ? Math.floor(now / 33) : 0, early.length ? early.length + reading.H.map(v => v.toFixed(3)).join() : '', marksUp.toFixed(2), calmUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && Math.floor(now / 40), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
+  const waits = active && !(playing && playing.on), beat = waits || puzzled || tapped ? .5 + .5 * Math.cos(now / 190) : 1, early = reading && reading.on && (!page || lost) ? reading.lines : [];
+  const state = [waits || puzzled || tapped || ripple || early.some(g => now - g.at < 300) ? Math.floor(now / 33) : 0, early.length ? early.length + reading.H.map(v => v.toFixed(3)).join() : '', marksUp.toFixed(2), calmUp.toFixed(2), bandUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && Math.floor(now / 40), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
   poke(now, W, H, k / dpr);
   if (!dirty && !busyNow && state === painted) return; painted = state; dirty = false;
   vx.clearRect(0, 0, view.width, view.height); tx.clearRect(0, 0, view.width, view.height); if (src !== video) paintPicture();
     // An empty layer is taken away: mixing it with the live picture costs power even when nothing is on it.
-  const lit = marksUp > .02 && want.some(s => s.glow > .02); view.style.visibility = lit ? '' : 'hidden'; top2.style.visibility = lit || early.length || tapped || puzzled || ring && ringUp > .02 || marksUp > .02 && calmUp > .02 && want.length ? '' : 'hidden';
+  const lit = marksUp > .02 && want.some(s => s.glow > .02); view.style.visibility = lit ? '' : 'hidden'; top2.style.visibility = lit || early.length || ripple || puzzled || ring && ringUp > .02 || marksUp > .02 && calmUp > .02 && want.length ? '' : 'hidden';
   if (early.length) { const keep = shownM; shownM = reading.H; for (const g of early) { tx.fillStyle = `rgba(0,150,170,${.4 * Math.min(1, (now - g.at) / 260)})`; shape(tx, g, 0, 1, -.42, .42, 0, .3, W, H, k); } shownM = keep; }
-  if (tapped) { const r = (18 + 10 * beat) * dpr; tx.lineWidth = 5 * dpr; tx.strokeStyle = `rgba(255,214,64,${.55 + .45 * beat})`; tx.beginPath(); tx.arc(tapped.x * k, tapped.y * k, r, 0, 7); tx.stroke(); if (now - tapped.at > 15000) tapped = null; }
+  // Touched before the page was ready: as soon as the line there is found, it glows yellow, just like a chosen sentence.
+  if (tapped && now - tapped.at > 15000) tapped = null;
+  if (tapped && early.length) { const g = lineAt(early, tapped, W, H); if (g) { const keep = shownM; shownM = reading.H; tx.fillStyle = `rgba(255,208,40,${.25 + .35 * beat})`; shape(tx, g, 0, 1, -.46, .46, 0, .3, W, H, k); shownM = keep; } }
+  if (ripple) { const f = (now - ripple.at) / 420; if (f >= 1) ripple = null; else { tx.lineWidth = 4 * dpr; tx.strokeStyle = `rgba(255,255,255,${.9 * (1 - f)})`; tx.beginPath(); tx.arc(ripple.x * k, ripple.y * k, (10 + 22 * f) * dpr, 0, 7); tx.stroke(); } }
   if (marksUp > .02 && want.some(s => s.segs.some(g => g.line === undefined))) lineUnder(want);
   // Rows so close that a line would cross the next one: then the sentences get a pale wash, so that every row shows that it was read.
   const tight = s => s.segs.some(o => !o.line), wash = want.filter(tight).length > want.length * .3;
   if (marksUp > .02) for (const s of want) {
-    const glow = (s.glow || 0) * (s === active && waits ? .45 + .55 * beat : 1), plain = wash || tight(s), night = s.segs.filter(o => o.dark).length * 2 > s.segs.length; for (const g of s.segs) {
+    const glow = (s.glow || 0) * bandUp * (s === active && waits ? .45 + .55 * beat : 1), plain = wash || tight(s), night = s.segs.filter(o => o.dark).length * 2 > s.segs.length; for (const g of s.segs) {
       const m = Math.min(g.h * .1, g.w * .02);
       if (glow > .02) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,208,40,${(g.dark ? .42 : .68) * glow * marksUp})`; shape(c, g, g.x0, g.x1, -.46, .46, g.x0 > 0 || g.x1 < 1 ? 0 : m, .3, W, H, k); }
       if (glow < .98 && plain) { tx.fillStyle = night ? `rgba(120,220,230,${.2 * (1 - glow) * marksUp * calmUp})` : `rgba(0,150,170,${.17 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, -.4, .4, g.x0 > 0 || g.x1 < 1 ? -g.h * .08 : 0, .3, W, H, k); }
       else if (glow < .98 && g.line) { tx.fillStyle = `rgba(255,255,255,${.55 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, .5 - g.line * .95, .5 + g.line * .95, g.x0 > 0 || g.x1 < 1 ? -g.h * .08 : 0, .5, W, H, k); tx.fillStyle = `rgba(8,120,136,${.85 * (1 - glow) * marksUp * calmUp})`; shape(tx, g, g.x0, g.x1, .5 - g.line / 2, .5 + g.line / 2, g.x0 > 0 || g.x1 < 1 ? -g.h * .1 : 0, .5, W, H, k); }
     }
     if (s === puzzled) for (const g of s.segs) { tx.fillStyle = `rgba(232,72,85,${(.22 + .4 * beat) * marksUp})`; shape(tx, g, g.x0, g.x1, -.46, .46, 0, .3, W, H, k); }
-    if (s === active && word && speaking && speaking.s === s) for (const { g, x0, x1 } of word.spots) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,140,0,${(g.dark ? .45 : .75) * marksUp})`; shape(c, g, x0, x1, -.5, .5, g.h * .03, .28, W, H, k); tx.fillStyle = `rgba(232,72,85,${marksUp})`; shape(tx, g, x0, x1, .47, .58, 0, .5, W, H, k); }
+    if (s === active && word && bandUp > .9 && speaking && speaking.s === s) for (const { g, x0, x1 } of word.spots) { const c = g.dark ? tx : vx; c.fillStyle = `rgba(255,140,0,${(g.dark ? .45 : .75) * marksUp})`; shape(c, g, x0, x1, -.5, .5, g.h * .03, .28, W, H, k); tx.fillStyle = `rgba(232,72,85,${marksUp})`; shape(tx, g, x0, x1, .47, .58, 0, .5, W, H, k); }
   }
   if (ring && ringUp > .02) { const x = ring.x * k, y = ring.y * k, r = 13 * dpr; tx.lineWidth = 7 * dpr; tx.strokeStyle = `rgba(255,255,255,${.85 * ringUp})`; tx.beginPath(); tx.arc(x, y, r, 0, 7); tx.stroke(); tx.lineWidth = 4 * dpr; tx.strokeStyle = `rgba(232,72,85,${ringUp})`; tx.beginPath(); if (making) { const a = now / 160; tx.arc(x, y, r, a, a + 4.4); } else tx.arc(x, y, r, 0, 7); tx.stroke(); }
+}
+// The found line under a touch, if there is one
+function lineAt(lines, p, W, H) {
+  const [x, y] = TRACK.map(TRACK.inv(reading.H), p.x, p.y, W, H); let best = null, d = 1.3; for (const g of lines) { const u = (x - g.cx) * g.ux + (y - g.cy) * g.uy, v = Math.abs((y - g.cy) * g.ux - (x - g.cx) * g.uy) / g.h; if (Math.abs(u) < g.w / 2 + g.h && v < d) { d = v; best = g; } } return best;
 }
 function paintPicture() { const c = $('still'), x = c.getContext('2d'); if (c.width !== view.width || c.height !== view.height || c.of !== src || c.flip !== flip) { c.width = view.width; c.height = view.height; c.of = src; c.flip = flip; grab(x, c.width, c.height); } }
 // Edge to edge. Where the picture leaves enough room beside or below it the words stand there, otherwise the picture gives up a strip at the bottom, so nothing ever lies on the book.
@@ -249,9 +323,9 @@ async function readPage(since, quiet, handThere, uncovered) {
   try {
     const { full: buf, W, H, blank } = await snap({ full: true, fresh: !quiet }); if (my !== gen) return; if (!quiet) { M = STILL; seenAt.length = 0; lost = jumped = false; steady = true; } dirty = true;
     reading = { turn: ++readTurn, fresh: !quiet, lines: [], H: STILL, on: true, lostAt: 0, at: performance.now() }; readAt = reading.at; readCalm = calm >= 2;
-    const r = await readerW.call('read', { buf, width: W, height: H, turn: readTurn }, [buf]), ready = performance.now() - since; work.read += r.ms.total;
+    const r = await readerW.call('read', { buf, width: W, height: H, turn: readTurn, hand: !!handThere }, [buf]), ready = performance.now() - since; work.read += r.ms.total;
     if (my !== gen) return;
-    if (r.stopped) { log.halted = (log.halted || 0) + 1; haltsInRow++; if (page) page.at = -1e9; seekAt = 0; return; } haltsInRow = 0; lastLines = r.lines;
+    if (r.stopped) { log.halted = (log.halted || 0) + 1; if (reading.later) { if (page) page.at = performance.now(); return; } haltsInRow++; if (page) page.at = -1e9; seekAt = 0; return; } haltsInRow = 0; lastLines = r.lines;
     const old = page, was = old && old.sentences.map(s => s.text).join(); let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
     if (r.sentences.length) voids = 0; else { voids++; log.empty = [...(log.empty || []).slice(-7), [blank || 0, r.lines, Math.round(light), lost ? 1 : 0]]; if (voids === 3 && log.reads.length) checkReader(); }
     // A look that finds no words at all does not take a known page away. The camera moved, the light changed, or the phone gave an empty picture.
@@ -269,7 +343,8 @@ async function readPage(since, quiet, handThere, uncovered) {
     }
     found.forEach((s, i) => { s.id = i; });
     const same = quiet && !fresh && !uncovered && !lost && found.map(s => s.text).join() === was; // read twice, the same both times: enough
-    page = { shown: quiet && !fresh && old ? old.shown : 0, book: quiet && !fresh && old ? old.book : {}, sentences: found, handThere, at: performance.now(), looks: fresh ? 1 : same && !handThere ? Math.max(5, old.looks + 1) : old.looks + 1, unsure: found.some(s => s.conf < .93) };
+    page = { shown: quiet && !fresh && old ? old.shown : 0, book: quiet && !fresh && old ? old.book : {}, sentences: found, handThere, at: performance.now(), looks: fresh ? 1 : same && !handThere ? Math.max(5, old.looks + 1) : old.looks + 1, unsure: found.some(s => s.conf < .93) }; page.enough = page.unsure ? 3 : 2;
+    { const n = found.reduce((n, s) => n + s.text.length, 0); if (r.lines > 14 && !handThere && found.reduce((v, s) => v + s.conf * s.text.length, 0) > n * .95) page.enough = 1; } // much text, and read well: reading it all again would only keep the phone busy
     if (found.length && fresh) ding();
     if (fresh) log.reads.push({ readySec: +(ready / 1000).toFixed(2), findSec: +(r.ms.find / 1000).toFixed(2), readSec: +(r.ms.read / 1000).toFixed(2), size: W + 'x' + H, lines: r.lines, pinyin: r.pinyin, text: found.map(s => s.text) });
     else { log.lookedAgain = (log.lookedAgain || 0) + 1; if (log.reads.length) log.reads[log.reads.length - 1].text = found.map(s => s.text); }
@@ -285,7 +360,7 @@ const AHEAD = 2, effort = lang => { const m = log.make.filter(x => x[3] === lang
 // Can the next part be made while this one is heard? If not, it has to be ready before.
 const keepsUp = (s, i) => effort(s.lang) * s.parts[i].length < s.parts[i - 1].length * .6;
 function nextPart() {
-  if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang);
+  if (!page) return null; for (const s of page.sentences) if (!s.parts) s.parts = OCR.pieces(s.text, s.lang, log.make.some(m => m[3] === s.lang) && effort(s.lang) > .6);
   if (making && lost && active !== want) return null;
   const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
   // The whole page is being read: have the next two sentences ready, or every full stop becomes a long silence. Nothing else is made meanwhile.
@@ -322,12 +397,14 @@ async function speak(s, restAt, how, onend) {
   if (stuck) return mood(stuck);
   stopVoice(); const my = ++turn; active = s; want = s; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = OCR.pieces(s.text, s.lang); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
   if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = OCR.pieces(s.text, s.lang, true); const parts = s.parts;
-  making = !prepared; mood(prepared ? 'talk' : 'wait'); if (!prepared) say('Preparing the voice…');
+  making = !prepared; if (!prepared) { mood('wait'); say('Preparing the voice…'); }
+  // Reading the page once more can wait. Two heavy jobs at once make the voice late, most of all on a warm phone.
+  if (!prepared && reading && !reading.fresh && !reading.halted) { reading.halted = reading.later = true; readerW.halt(reading.turn); }
   prepare(page); // the parts still missing are made while the first is heard
   let read = 0; for (let i = 0; i < parts.length; i++) {
     while (!soundOf(s, i)) { if (my !== turn) return; if (s.bad) { s.bad = false; return sorry(s.lang, s); } const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
-    if (my !== turn) return; mood('talk'); if (!i) { making = false; say('Reading aloud: ' + s.text); }
-    const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); const from = Math.max(0, s.text.indexOf(parts[i], read)); read = from + parts[i].length; speaking = { s, from, times: a.times }; if (!await play(a.pcm, a.rate, ended)) return;
+    if (my !== turn) return;
+    const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); const from = Math.max(0, s.text.indexOf(parts[i], read)); read = from + parts[i].length; speaking = { s, from, times: a.times }; const went = await play(a.pcm, a.rate, ended); if (my !== turn) return; making = false; if (!went) return void restMood(); mood('talk'); if (!i) say('Reading aloud: ' + s.text);
     if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
     await end; if (my !== turn) return;
   }
@@ -366,7 +443,7 @@ let tapped = null;
 function tap(x, y) {
   const [W, H] = size(), [a, b] = TRACK.map(TRACK.inv(M), x, y, W, H), s = OCR.hit(page.sentences, a, b, Math.max(W, H) * .05); tapped = null; if (s) { active = null; lastHit = s; choose(s, performance.now(), 'tap'); }
 }
-$('pic').onclick = e => { const r = view.getBoundingClientRect(), [W, H] = size(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H; audio(); used(); if (page && page.sentences.length) tap(x, y); else tapped = { x, y, at: performance.now() }; };
+$('pic').onclick = e => { const r = view.getBoundingClientRect(), [W, H] = size(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H; audio(); used(); ripple = { x, y, at: performance.now() }; if (page && page.sentences.length) tap(x, y); else tapped = { x, y, at: performance.now() }; };
 
 // ---- watching the live picture ----
 // Fallback for browsers where the watcher cannot run on its own: the same code, inside the page.
@@ -427,7 +504,7 @@ function digest(r) {
     // Was no hand there then? Then the new thing on the page is most likely a hand that is not recognised yet. Reading now would make it part of the page.
     if (!r.covered || !noHand || !calm) changedAt = now; else if (good && clear && !playing && !active && page.looks < 6 && now - changedAt > (page.handThere ? 700 : 3000)) return void readPage(now, true, false, true);
     // 5. read again quietly when a hand was covering the page, or new parts came into view
-    if (good && clear && !p && !playing && !active && (page.looks < 6 || !page.sentences.length) && now - page.at > (page.looks < 2 ? 250 : page.looks < 4 ? 1500 : page.sentences.length ? 1500 : 4000) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || (!r.covered && page.looks < (page.unsure ? 3 : 2)))) return void readPage(now, true, !noHand);
+    if (good && clear && !p && !playing && !active && (page.looks < 6 || !page.sentences.length) && now - page.at > (page.looks < 2 ? 250 : page.looks < 4 ? 1500 : page.sentences.length ? 1500 : 4000) && ((page.handThere && noHand) || a.seen < .72 || !page.sentences.length || (!r.covered && page.looks < page.enough))) return void readPage(now, true, !noHand);
   }
   if (r.brief) return; if (p && !lost && !jumped) point(p, W, H, now); else if (!p) away(now);
 }
@@ -485,10 +562,10 @@ const retry = () => { if (stuck) { stuck = ''; mood('wait'); boot().then(() => r
 $('mood').onclick = retry; addEventListener('online', retry); // the network is back: go on by itself
 // Coming back to the page after another app: iPhone and iPad may have stopped the camera.
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { lastHit = null; return hush(); } if (!stream || src !== video) return; used();
+  if (document.hidden) { lastHit = null; hush(); return lineRests(); } if (!stream || src !== video) return; used(); newLine(); if (unlocked) openLine();
   try { if (stream.getTracks().some(t => t.readyState === 'ended')) await openCamera(); else { await video.play(); lock = await navigator.wakeLock.request('screen'); } } catch (e) { fail('camera again', e); }
 });
-$('stop').onclick = () => { camTurn++; $('cam').disabled = false; stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; if (lock) { lock.release().catch(() => { }); lock = null; } src = null; page = null; active = null; tip = null; tapped = null; M = STILL; gen++; if (watchW) watchW.call('forget').catch(() => { }); seekAt = 0; list(); show(false); for (const c of [vx, tx]) c.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
+$('stop').onclick = () => { camTurn++; lineRests(); $('cam').disabled = false; stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; if (lock) { lock.release().catch(() => { }); lock = null; } src = null; page = null; active = null; tip = null; tapped = null; M = STILL; gen++; if (watchW) watchW.call('forget').catch(() => { }); seekAt = 0; list(); show(false); for (const c of [vx, tx]) c.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
 for (const b of document.querySelectorAll('[data-page]')) b.onclick = async () => {
   audio(); $('stop').onclick(); show(true); mood('wait'); const im = new Image(); im.src = b.dataset.page; await im.decode(); gen++; M = STILL; lost = false; dirty = true; src = im; page = null; active = null; list();
   try { boot().catch(() => { }); while (!readerOk) { if (src !== im || !booting) return; await sleep(50); } while (busy) await sleep(50); if (src === im) await readPage(performance.now(), false, false); } catch (e) { say(fail('loading', e)); }
@@ -546,7 +623,7 @@ function report() {
 // Where a problem goes: a message to whoever shared the app, or a public note on GitHub.
 $('copy').onclick = async () => { report(); try { await navigator.clipboard.writeText($('results').value); $('copied').textContent = ZH ? '已复制。' : 'Copied.'; } catch (e) { $('results').focus(); $('results').select(); $('copied').textContent = ZH ? '按住上面的字，选“拷贝”。' : 'Press the text and choose Copy.'; } };
 // The facts that help to find a fault, short enough for an email link or a web address.
-const facts = more => JSON.stringify({ work: worked(), version: VERSION, device: log.device, speed: log.speed, make: log.make, errors: log.errors.slice(-6), empty: log.empty, revived: log.revived, prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
+const facts = more => JSON.stringify({ work: worked(), version: VERSION, device: log.device, speed: log.speed, make: log.make, starts, lineStuck: log.lineStuck, startedAgain: log.startedAgain, errors: log.errors.slice(-6), empty: log.empty, revived: log.revived, prefs, ready: log.reads.slice(-6).map(r => [r.readySec, r.findSec, r.readSec, r.lines]), voices: log.voices.slice(-8).map(v => [v.how, v.prepared, v.afterRestSec]), ...more });
 // An email to the maker, whoever passed the app on. A plain link, so it works on every phone and computer.
 // The filled-in link never goes into the page, so visit counting cannot see the record or the book's words.
 const leave = (e, url, tab) => { e.preventDefault(); tab ? open(url, '_blank', 'noopener') : location.href = url; };

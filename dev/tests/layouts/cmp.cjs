@@ -1,0 +1,3 @@
+const fs=require('fs');const get=p=>{const g={};new Function('self',fs.readFileSync('/home/user/app/lib/words.js','utf8')+'\n'+fs.readFileSync(p,'utf8')).call(g,g);return g.OCR};
+const A=get('/home/user/bench/lay/old.js'),B=get('/home/user/app/ocr.js'),re=new RegExp(process.argv[2]||'.'),all=process.argv[3];
+for(const f of fs.readdirSync('j')){if(!re.test(f))continue;const t=fs.readFileSync('j/'+f,'utf8'),s=O=>{const d=JSON.parse(t);return O.sentences(d.lines,d.W,d.H,/fing|^h_/.test(f)).map(s=>s.text+(s.hole?' [hole]':''));};const a=s(A),b=s(B);if(all||a.join('|')!==b.join('|')){console.log('## '+f);if(!all)console.log(' - '+a.filter(x=>!b.includes(x)).join('\n - '));console.log(' + '+(all?b:b.filter(x=>!a.includes(x))).join('\n + '));}}

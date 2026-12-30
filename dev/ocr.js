@@ -314,8 +314,74 @@
   }
 
   // --- lines -> sentences ---
+  const plainText = l => l.chars.map(c => c.c).join('');
+  // Where a line holds an empty stretch wider than k times its height: [[from, to], ...], 0..1 along the line
+  function wideGaps(l, k) {
+    const cs = l.chars.filter(c => c.c.trim()), out = []; if (cs.length < 4) return out; const step = cs.slice(1).map((c, i) => (c.x - cs[i].x) * l.w).sort((a, b) => a - b)[cs.length - 1 >> 1];
+    // A Chinese comma or full stop fills half its square, and a full stop is followed by a wider space: neither is a hole.
+    const own = c => /[，。！？、；：”」』）]/.test(c) ? .6 : /[.!?]/.test(c) ? .2 : 0;
+    for (let i = 1; i < cs.length; i++) if ((cs[i].x - cs[i - 1].x) * l.w - step > l.h * (k + own(cs[i - 1].c))) out.push([cs[i - 1].x + step / l.w / 2, cs[i].x - step / l.w / 2]); return out;
+  }
+  function splitAt(l, gaps) {
+    if (!gaps.length) return [l]; const out = []; let a = 0;
+    for (const [from, to] of [...gaps, [1, 1]]) {
+      const e = from, cs = l.chars.filter(c => c.x >= a && c.x <= e && !(c.x === a && a > 0)), w = (e - a) * l.w, mid = ((a + e) / 2 - .5) * l.w;
+      if (cs.some(c => c.c.trim())) out.push({ ...l, w, cx: l.cx + mid * l.ux, cy: l.cy + mid * l.uy, chars: cs.map(c => ({ ...c, x: (c.x - a) / (e - a) })), text: cs.map(c => c.c).join('') }); a = to;
+    }
+    return out;
+  }
+  // Where the letters themselves begin and end in the frame, which is always a bit wider
+  function inked(l) {
+    if (l.ink && l.inkOf === l.chars) return l.ink; const cs = l.chars.filter(c => c.c.trim()); l.inkOf = l.chars; if (cs.length < 2) return l.ink = [0, l.w];
+    const step = Math.min(l.h, (cs[cs.length - 1].x - cs[0].x) * l.w / (cs.length - 1)); return l.ink = [Math.max(0, cs[0].x * l.w - step / 2), Math.min(l.w, cs[cs.length - 1].x * l.w + step / 2)];
+  }
+  const inLane = (l, g) => g.of.has(l.key), sideOf = (l, g) => { const x = g.at(l.ry); const [a, b] = inked(l), o = l.rx - l.w / 2; return o + b < x + g.h * .3 ? -1 : o + a > x - g.h * .3 ? 1 : 0; };
+  // The empty lane between two columns of text: at least two rows, one above the other, that break off and go on at the same place.
+  // A finger over the text leaves such holes too. But the text above it runs across, and the lines beyond it do not start in one line.
+  function gutters(lines, lay, hand) {
+    const size = l => (l.text.match(/[\u3400-\u9fff]/g) || []).length * 2.4 + (l.text.match(/[A-Za-z]/g) || []).length, starts = l => /^["“'‘(]?([A-Z0-9]|[\u3400-\u9fff])/.test(plainText(l).trim());
+    // The finder often takes both columns as one line. Then the lane is a wide space inside it. So every line is taken apart at its wide spaces first, just for this search.
+    lines.forEach((l, i) => { l.key = i + 1; }); const L = lines.flatMap(l => { const t = splitAt(l, wideGaps(l, .45)); return t.map((x, i) => ({ ...lay(x), left: t.slice(0, i + 1).reduce((n, o) => n + size(o), 0), right: t.slice(i).reduce((n, o) => n + size(o), 0) })); });
+    const l0 = l => l.rx - l.w / 2 + inked(l)[0], l1 = l => l.rx - l.w / 2 + inked(l)[1];
+    const across = (m, a, b) => l0(m) < a && l1(m) > b && !wideGaps(m, .3).some(([f, t]) => { const o = m.rx - m.w / 2; return Math.min(o + t * m.w, b) - Math.max(o + f * m.w, a) > m.h * .1; });
+    const pairs = []; for (const p of L) { let q = null; for (const m of L) if (m !== p && Math.abs(m.ry - p.ry) < Math.max(m.h, p.h) * .5 && Math.min(m.h, p.h) > Math.max(m.h, p.h) * .6 && m.rx > p.rx && (!q || l0(m) < l0(q) - q.h * .6 || l0(m) < l0(q) + q.h * .6 && Math.abs(m.ry - p.ry) < Math.abs(q.ry - p.ry))) q = m; if (q && l0(q) - l1(p) > -p.h * .1) pairs.push([p, q]); }
+    pairs.sort((a, b) => a[0].ry - b[0].ry); const lanes = [], used = new Set(), end = l => /[.!?。！？]["'”’]?\s*$/.test(plainText(l));
+    for (const s of pairs) {
+      if (used.has(s) || !starts(s[1])) continue; const run = [s];
+      for (let more = true; more;) { more = false; const [p, q] = run[run.length - 1]; for (const t of pairs) { const dy = t[0].ry - p.ry, h = p.h, a = Math.max(l1(t[0]), l1(p)), b = Math.min(l0(t[1]), l0(q)); if (used.has(t) || dy < h * .5 || dy > h * 3 || Math.abs(l0(t[1]) - l0(q)) > h * .6 || b - a < h * .15 || L.some(m => m.ry > p.ry + h * .4 && m.ry < t[0].ry - h * .4 && across(m, a, b))) continue; run.push(t); more = true; break; } }
+      const [p, q] = s, mean = (k, side) => run.reduce((n, r) => n + r[k][side], 0) / run.length, h = run.reduce((n, r) => n + r[0].h, 0) / run.length;
+      if (run.length < 2) { const t = plainText(q).trim(); if (!(l0(q) - l1(p) > p.h * .45 && p.left > 14 && q.right > 9 && /^["“'‘(]?[A-Z]/.test(t) && end(q) && t.split(/\s+/).length > 2 && !/[.!?。！？,，]["'”’]?\s*$/.test(plainText(p)))) continue; }
+      else {
+        if (mean(0, 'left') < 12 || mean(1, 'right') < 12) continue;
+        if (run.length < 3 && run.every(([p, q]) => p.key === q.key) && run.some(([p, q]) => l0(q) - l1(p) < h * .7)) continue; // two wide spaces above each other in an even-edged text
+        // a line of the same size close above that runs across: the hole below it is a finger, not a lane
+        if (L.some(m => m.ry < p.ry - h * .5 && m.ry > p.ry - h * 3 && m.h > h * .75 && m.h < h * 1.3 && across(m, l1(p), l0(q)))) continue;
+        // A hand is in the picture: a hole as wide as a finger is the finger.
+        if (hand && run.reduce((n, [p, q]) => n + l0(q) - l1(p), 0) / run.length > h) continue;
+        // Further up it may still be the same text, with a short line between. Then the edge must be as straight as only print is.
+        const edge = run.map(([, q]) => [q.ry, l0(q)]), e0 = edge[0], e1 = edge[edge.length - 1], bend = Math.max(...edge.map(([y, x]) => Math.abs(x - e0[1] - (e1[1] - e0[1]) * (y - e0[0]) / (e1[0] - e0[0] || 1))));
+        if ((run.length < 4 || bend > h * .25) && L.some(m => m.ry < p.ry - h * .5 && m.ry > p.ry - h * 7 && m.h > h * .75 && m.h < h * 1.3 && across(m, l1(p), l0(q)))) continue;
+        // The two halves of a Chinese verse stand in one line and belong together: as many characters on both sides, a comma after the first or no marks at all.
+        const han = l => plainText(l).replace(/[^\u3400-\u9fff]/g, '').length, verse = run.filter(([p, q]) => han(p) > 2 && han(p) < 9 && Math.abs(han(p) - han(q)) < 2 && !/[A-Za-z]/.test(p.text + q.text));
+        if (verse.length > run.length * .7 && (verse.filter(([p, q]) => /[，,；;]\s*$/.test(plainText(p)) || /[。！？]\s*$/.test(plainText(q)) && !/[。！？]\s*$/.test(plainText(p))).length > verse.length * .4 || run.length < 5 && !verse.some(([p, q]) => /[，。！？；,]/.test(p.text + q.text)))) continue;
+      }
+      for (const t of run) used.add(t);
+      const xs = run.map(([p, q]) => [p.ry, (Math.max(l1(p), l0(q) - h) + l0(q)) / 2]), y0 = xs[0], y1 = xs[xs.length - 1], slope = y1[0] - y0[0] > h ? (y1[1] - y0[1]) / (y1[0] - y0[0]) : 0;
+      const g = { h, rows: run.length, y0: y0[0], y1: y1[0], at: y => y0[1] + (y - y0[0]) * Math.max(-.2, Math.min(.2, slope)), of: new Set(run.flat().map(l => l.key)) }; lanes.push(g);
+      // The columns go on above and below, where the rows do not stand level or one side has ended.
+      if (run.length > 1) for (let more = true; more;) {
+        more = false; for (const l of L) if (!g.of.has(l.key) && sideOf(l, g) && L.some(m => g.of.has(m.key) && sideOf(m, g) === sideOf(l, g) && Math.abs(m.ry - l.ry) < Math.max(m.h, l.h) * 2.6 && Math.min(m.h, l.h) > Math.max(m.h, l.h) * .6 && l0(m) < l1(l) && l1(m) > l0(l) && !L.some(o => (o.ry - l.ry) * (o.ry - m.ry) < 0 && !sideOf(o, g) && l0(o) < l1(l) && l1(o) > l0(l)))) { if (L.some(o => o.key === l.key && o !== l && sideOf(o, g) !== sideOf(l, g))) continue; g.of.add(l.key); g.y0 = Math.min(g.y0, l.ry); g.y1 = Math.max(g.y1, l.ry); more = true; }
+      }
+    }
+    // Cut the lines that run over a lane; all others stay whole.
+    if (!lanes.length) return { lines, lanes };
+    return { lanes, lines: lines.flatMap(l => {
+      const at = []; for (const g of lanes) { const mine = g.of.has(l.key); if (!mine && (g.rows < 2 || l.ry < g.y0 - g.h * 2 || l.ry > g.y1 + g.h * 2 || l.h > g.h * 1.4 || l.h < g.h * .7)) continue;
+        const x = (g.at(l.ry) - (l.rx - l.w / 2)) / l.w; for (const w of wideGaps(l, .3)) if (x > w[0] - g.h * .35 / l.w && x < w[1] + g.h * .35 / l.w && !at.includes(w)) { at.push(w); g.of.add(l.key); break; } }
+      return splitAt(l, at.sort((a, b) => a[0] - b[0])).map(lay); }) };
+  }
   const END = /[.!?。！？…．]/, SAID = /^[^“”。！？!?.]{0,12}(说|问|喊|叫|道|答|想|笑)[^“”]{0,6}([。！？!?.，,]|$)/, CLOSE = /["'”’」』）)]/;
-  function sentences(lines, W, H) {
+  function sentences(lines, W, H, hand) {
     let L = lines.filter(l => l.conf > (l.text.length < 3 && !/^[AaI]$|^[\u3400-\u9fff][。！？]$/.test(l.text) ? .8 : .6) && /[A-Za-z0-9\u3400-\u9fff]/.test(l.text));
     const chinese = L.filter(l => isCJK(l.text)), before = L.length; L = L.filter(l => !isPinyin(l, chinese));
     // this page prints pinyin: also drop badly read bits of it
@@ -330,22 +396,35 @@
     // page numbers: digits alone on the highest or lowest line. But "SPEED LIMIT 25" is a sign.
     if (L.length > 1) { const lo = Math.min(...L.map(l => l.cy)), hi = Math.max(...L.map(l => l.cy)); L = L.filter(l => !(/^[\s\-–—·.]*\d{1,3}[\s\-–—·.]*$/.test(l.text) && (l.cy > hi - l.h * 1.5 || l.cy < lo + l.h * 1.5) && !L.some(o => o !== l && l.h > o.h * .85 && Math.hypot(o.cx - l.cx, o.cy - l.cy) < l.h * 2.2 && /[A-Z]{3}/.test(o.text)))); }
     if (!L.length) return [];
-    // straighten with the common tilt, then sort into rows
-    const ang = L.map(l => Math.atan2(l.uy, l.ux)).sort((a, b) => a - b)[L.length >> 1], ca = Math.cos(-ang), sa = Math.sin(-ang);
-    L = L.map(l => ({ ...l, rx: l.cx * ca - l.cy * sa, ry: l.cx * sa + l.cy * ca }));
+    // A frame that holds a wide empty stretch between two letters is really two frames.
+    L = L.flatMap(l => splitAt(l, wideGaps(l, 1.3)));
+    // Two words of a row of single words may share a frame: "yellow  lemon"
+    const oneWord = l => /^[\u3400-\u9fff]{2,4}$/.test(l.text.replace(/[\s_、。·.\-]/g, ''));
+    L = L.flatMap(l => { if (!isCJK(l.text) || oneWord(l) && l.text.length < 4) return [l]; const w = wideGaps(l, .4); return w.length && (L.filter(m => m !== l && oneWord(m) && Math.abs((m.cy - l.cy) * l.ux - (m.cx - l.cx) * l.uy) < l.h * .7).length > 1 || w.length > 2) && splitAt(l, w).every(oneWord) ? splitAt(l, w) : [l]; });
+    const verse = l => (/^[\u3400-\u9fff]{5,7}[，。！？]?$/.exec(l.text.trim()) || [''])[0].replace(/[，。！？]/, '').length; // half a line of verse
+    const alone = l => oneWord(l) || /^[A-Za-z][A-Za-z'’-]+$/.test(l.text.trim()); // a word by itself
+    // straighten with the common tilt. Long lines tell it well; short words tell it by how their neighbours stand.
+    const tilts = L.map(l => [Math.atan2(l.uy, l.ux), l.w > l.h * 4 ? l.w : l.w * .1]);
+    for (const l of L) { let o = null, d = l.h * 6; for (const m of L) if (m !== l) { const u = (m.cx - l.cx) * l.ux + (m.cy - l.cy) * l.uy - (l.w + m.w) / 2, v = (m.cy - l.cy) * l.ux - (m.cx - l.cx) * l.uy; if (u > -l.h * .3 && u < d && Math.abs(v) < l.h * .6 && Math.min(l.h, m.h) > Math.max(l.h, m.h) * .6) { d = u; o = m; } } if (o) tilts.push([Math.atan2(o.cy - l.cy, o.cx - l.cx), Math.hypot(o.cx - l.cx, o.cy - l.cy)]); }
+    tilts.sort((a, b) => a[0] - b[0]); let half = tilts.reduce((n, t) => n + t[1], 0) / 2; const ang = (tilts.find(t => (half -= t[1]) <= 0) || tilts[0])[0], ca = Math.cos(-ang), sa = Math.sin(-ang);
+    const lay = l => ({ ...l, rx: l.cx * ca - l.cy * sa, ry: l.cx * sa + l.cy * ca }); L = L.map(lay); const numbers = lines.filter(l => /^\s*\d{1,3}\s*$/.test(l.text)).map(lay);
+    // Two texts side by side are read one after the other, not line by line across both.
+    const found = gutters(L, lay, hand); L = found.lines; const lanes = found.lanes;
+    const apart = (l, m) => lanes.some(g => (inLane(l, g) || inLane(m, g)) && sideOf(l, g) !== sideOf(m, g));
     // group into blocks: same size, stacked closely, overlapping sideways
     const blocks = [];
     for (const l of L.sort((a, b) => a.ry - b.ry || a.rx - b.rx)) {
       let best = null, bd = 1e9, mix = false; const near = new Set(); // blocks this line ties together
       for (const b of blocks) for (const m of b) {
+        if (lanes.length && apart(l, m)) continue;
         const hh = Math.max(m.h, l.h), hl = Math.min(m.h, l.h), ratio = hl / hh, dy = l.ry - m.ry, gapx = Math.abs(l.rx - m.rx) - (l.w + m.w) / 2;
-        const same = Math.abs(dy) < hh * .5 && gapx < hh * 1.2, below = dy >= hh * .5 && dy < hh * (l.ruby && m.ruby ? 2.6 : 1.9) && gapx < 0; // pinyin between the lines keeps them further apart
+        const [a, z] = l.rx < m.rx ? [l, m] : [m, l], ink = z.rx - z.w / 2 + inked(z)[0] - (a.rx - a.w / 2 + inked(a)[1]), same = Math.abs(dy) < hh * .5 && (alone(l) && alone(m) || verse(l) && verse(l) === verse(m) ? gapx < hh * 4 : gapx < hh * 1.2 && ink < hh * (isCJK(l.text) ? 3 : 2)), below = dy >= hh * .5 && dy < hh * (l.ruby && m.ruby ? 2.6 : 1.9) && gapx < 0; // pinyin between the lines keeps them further apart
         // Titles mix sizes: "a DINOSAUR, and a SHARK". Small words beside a big one, or carrying on below it, belong to it.
         const beside = ratio > .09 && Math.abs(dy) < hh * .5 && gapx < hh * .6 && gapx > -hl * 1.5, on = b.mixed || /[,，]\s*$/.test(m.text) || /^[a-z]/.test(l.text);
         const under = ratio > .3 && dy > 0 && dy < (m.h + l.h) * .5 + hl * .7 && gapx < 0 && on && !/[。！？!?]\s*$/.test(m.text);
         if (ratio > .6 ? same || below : beside || under) { const D = Math.abs(dy) + Math.max(0, gapx); if (D < bd) { bd = D; best = b; mix = ratio <= .6; } if (on || Math.abs(dy) < hh * .5) near.add(b); }
       }
-      if (best) { best.push(l); if (mix) best.mixed = true; for (const b of near) if (b !== best) { best.push(...b); if (b.mixed) best.mixed = true; blocks.splice(blocks.indexOf(b), 1); } } else blocks.push([l]);
+      if (best) { best.push(l); if (mix) best.mixed = true; for (const b of near) if (b !== best && !(lanes.length && b.some(m => best.some(o => apart(m, o))))) { best.push(...b); if (b.mixed) best.mixed = true; blocks.splice(blocks.indexOf(b), 1); } } else blocks.push([l]);
     }
     // One or two characters of the next page look in at the side of the picture, cut off. Beside a real text they are not worth reading aloud.
     // Alone in the picture ("停" on a sign) they are the text itself.
@@ -355,10 +434,10 @@
     for (let i = blocks.length; i--;) if (scrap(blocks[i])) blocks.splice(i, 1);
     const top = b => Math.min(...b.map(l => l.ry)), left = b => Math.min(...b.map(l => l.rx - l.w / 2));
     const mid = W * .5, spread = blocks.length > 1 && blocks.every(b => { const l = left(b), r = Math.max(...b.map(x => x.rx + x.w / 2)); return r < mid * 1.08 || l > mid * .92; });
-    blocks.sort((a, b) => spread && (left(a) > mid * .92) !== (left(b) > mid * .92) ? left(a) - left(b) : top(a) - top(b));
+    blocks.sort((a, b) => spread && (left(a) > mid * .92) !== (left(b) > mid * .92) ? left(a) - left(b) : Math.abs(top(a) - top(b)) < Math.min(a[0].h, b[0].h) * .6 ? left(a) - left(b) : top(a) - top(b));
     const out = [];
     for (const b of blocks) {
-      const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => r.every(m => Math.abs(m.ry - l.ry) < Math.max(m.h, l.h) * .5 && Math.abs(m.rx - l.rx) > (m.w + l.w) / 2 - Math.min(m.h, l.h))); r ? r.push(l) : rows.push([l]); }
+      const rows = []; for (const l of b.sort((p, q) => p.ry - q.ry)) { const r = rows.find(r => r.every(m => Math.abs(m.rx - l.rx) > (m.w + l.w) / 2 - Math.min(m.h, l.h)) && (m => Math.abs(m.ry - l.ry) < Math.max(m.h, l.h) * .5)(r.reduce((n, m) => Math.abs(m.rx - l.rx) < Math.abs(n.rx - l.rx) ? m : n))); r ? r.push(l) : rows.push([l]); }
       let cur = null, hole = false; const flush = () => { if (cur && /[A-Za-z0-9\u3400-\u9fff]/.test(cur.text)) out.push(cur); cur = null; };
       // two boxes of one line may overlap a little: give each letter there to one box only
       for (const r of rows) {
@@ -368,12 +447,33 @@
           p.chars = p.chars.filter(c => p.rx + (c.x - .5) * p.w <= cut); q.chars = q.chars.filter(c => q.rx + (c.x - .5) * q.w > cut);
         }
       }
+      for (const r of rows) for (let i = r.length; i--;) if (!r[i].chars.length) r.splice(i, 1);
+      // Single words side by side ("red  orange  yellow") are a list: they are read together, with a breath between them.
+      const trim = (l, many) => plainText(l).replace(/^[\s_、,，·.\-]+|[\s_、,，·.\-]+$/g, '').replace(many ? /。$/ : /$^/, ''), single = (l, i, r) => { const t = trim(l, r && r.length > 3); return !/[.!?。！？…,，、:：;；"“”]/.test(t) && (isCJK(t) ? /^[\u3400-\u9fff]{2,4}$/.test(t) : /^[A-Za-z][A-Za-z'’-]+( [A-Za-z'’-]+)?$/.test(t)); };
+      const gap = (p, q) => q.rx - q.w / 2 + inked(q)[0] - (p.rx - p.w / 2 + inked(p)[1]), listed = new Set(rows.filter(r => r.length > (r.every(l => isCJK(l.text)) ? 1 : 2) && r.every(single) && r.every((l, i) => !i || gap(r[i - 1], l) > l.h * .25)));
+      const words = !b.mixed && listed.size && rows.every(r => r.every(single)), ends = new Set(), breath = new Set();
+      if (words) for (const r of rows) if (r.length > 1) { const from = r[0], to = r[r.length - 1]; ends.add(from); ends.add(to); ends.start = ends.start || new Set(); ends.start.add(from); for (const l of r) { const t = l.chars, bare = c => /^[\s_、,，。·.\-]$/.test(c.c); while (t.length && bare(t[t.length - 1])) t.pop(); while (t.length && bare(t[0])) t.shift(); if (l !== to) breath.add(l); } }
+      // Two or three names in one line above a text, far apart ("Salmonidae      Oncorhynchus keta"), are names of their own.
+      const names = new Set(); rows.forEach((r, i) => {
+        const nx = rows[i + 1], big = l => /^["“'‘(]?([A-Z]|[\u3400-\u9fff])/.test(plainText(l).trim()), few = l => { const t = plainText(l); return !/[.!?。！？,，:：;；]\s*$/.test(t) && (isCJK(t) ? t.length < 9 : t.trim().split(/\s+/).length < 5); };
+        if (words || b.mixed || !nx || !r.every(l => big(l) && few(l)) || !big(nx[0]) || i && !/[.!?。！？…]["'”’]?\s*$/.test(plainText(rows[i - 1][rows[i - 1].length - 1]))) return;
+        const w = l => l.rx + l.w / 2, wide = nx.reduce((n, l) => n + l.w, 0), many = nx.reduce((n, l) => n + (isCJK(l.text) ? l.text.length : l.text.trim().split(/\s+/).length), 0);
+        const mate = r.length === 1 && L.find(m => !b.includes(m) && Math.abs(m.ry - r[0].ry) < r[0].h * .5 && m.h > r[0].h * .7 && m.h < r[0].h * 1.4 && big(m) && few(m) && Math.max(gap(m, r[0]), gap(r[0], m)) > r[0].h * 1.5);
+        if (mate || r.length > 1 ? r.every((l, k) => !k || gap(r[k - 1], l) > l.h * 1.5) : many > 4 && r[0].w < wide * .45 && (isCJK(r[0].text) ? r[0].text.length < 6 : plainText(r[0]).trim().split(/\s+/).length < 2) && w(r[0]) < w(nx[nx.length - 1]) - r[0].h * 4) for (const l of r) names.add(l);
+      });
+      // Word cards in two languages: the word and its translation stand under each other and stay together.
+      if (words) for (let i = 1; i < rows.length; i++) {
+        const u = rows[i - 1], d = rows[i], zh = r => r.every(l => isCJK(l.text)), en = r => !r.some(l => isCJK(l.text)); if (u.done || u.length !== d.length || !(zh(u) && en(d) || en(u) && zh(d)) || !u.every((l, k) => Math.abs(l.rx - d[k].rx) < l.h * 1.2) || d[0].ry - u[0].ry > u[0].h * 2) continue;
+        const both = u.flatMap((l, k) => [l, d[k]]); u.forEach((l, k) => { breath.delete(l); breath.delete(d[k]); ends.start = ends.start || new Set(); ends.start.add(l); ends.start.delete(d[k]); ends.delete(l); ends.add(d[k]); }); rows[i - 1] = Object.assign([], { done: true }); rows[i] = Object.assign(both, { done: true });
+      }
+      // A list of contents: every row ends with its page number.
+      const paged = rows.filter(r => r.length && r.some(l => /[A-Za-z\u3400-\u9fff]{2}/.test(l.text)) && (/[^\d.,]\s*\d{1,3}\s*$/.test(plainText(r[r.length - 1])) || numbers.some(m => m.rx > r[0].rx && Math.abs(m.ry - r[0].ry) < r[0].h * .5))), contents = paged.length > 2 && paged.length > rows.length * .6;
       const flat = rows.flat().filter(l => l.chars.length);
       flat.forEach((l, i) => { if (i && !b.mixed) { const p = flat[i - 1].chars, two = [...p.slice(-2), ...l.chars.slice(0, 2)]; if (two.every(c => c.alt)) mend(two); } }); // a word split over two lines
       for (const [k, l] of flat.entries()) {
         // A dot in front of a line starts a point of a list, and a line in capitals above a text is its heading: neither runs on from the line before.
         const said = l.chars.map(c => c.c).join(''), dot = /^\s*[•·●▪■◦‣]\s*(?=\S)/.exec(said), up = k && !b.mixed && flat.length > 3 && flat[k - 1].chars.map(c => c.c).join('').trim();
-        if (dot && k) flush(); if (dot && dot[0].length < l.chars.length) l.chars = l.chars.slice(dot[0].length);
+        if (dot && k || contents && k && !rows.some(r => r.includes(l) && r.includes(flat[k - 1])) || names.has(l) || k && names.has(flat[k - 1]) || k && words && (ends.start && ends.start.has(l) || ends.has(flat[k - 1]) && !breath.has(flat[k - 1]))) flush(); if (dot && dot[0].length < l.chars.length) l.chars = l.chars.slice(dot[0].length);
         else if (up && /^[^a-z\u3400-\u9fff]*$/.test(up) && (up.match(/[A-Z]{2,}/g) || []).length > 1 && /^["“]?([A-Z][a-z]*)( [A-Za-z'’,]+){3}/.test(said.trim()) && /[a-z]{2}/.test(said)) flush();
         const cs = l.chars, more = flat[k + 1] && /^[a-z]/.test(flat[k + 1].chars[0].c); let from = 0;
         if (b.mixed && flat[k + 1] && cs.length > 1 && cs[cs.length - 1].c === '.' && (l.text.match(/[A-Z]/g) || []).length > l.text.length * .5) cs[cs.length - 1].c = ','; // a title goes on over its lines
@@ -400,7 +500,7 @@
           if (/[”」』]/.test(cs[j - 1].c) && !/[:：][“「『]/.test((cur ? cur.text : '')) && SAID.test(rest || (flat[k + 1] ? flat[k + 1].text : ''))) continue; // “快来！”它大喊。
           flush();
         }
-        add(from, cs.length);
+        add(from, cs.length); if (cur && breath.has(l)) cur.text = cur.text.trimEnd() + (isCJK(l.text) ? '、' : ', ');
       }
       flush();
     }
@@ -492,7 +592,7 @@
       return at ? [w.slice(0, at).join(' '), w.slice(at).join(' '), ...all.slice(1)] : all;
     }
     const size = t => lang === 'zh' ? (t.match(/[\u3400-\u9fff]/g) || []).length : (t.match(/[A-Za-z']+/g) || []).length, min = lang === 'zh' ? 5 : 4;
-    const out = []; let cur = ''; for (const p of text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
+    const out = []; let cur = ''; if ((text.match(/、/g) || []).length > 2) text = text.replace(/[、，,；;：:]/g, '$&\u0001'); for (const p of (text.includes('\u0001') ? text.split('\u0001') : text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g)) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
   }
   root.OCR = { spaced, wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit };

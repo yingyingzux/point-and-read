@@ -80,7 +80,7 @@ const jobs = {
     const tell = l => { if (l.conf > .75 && (/[\u3400-\u9fff]/.test(l.text) || /[A-Za-z]{2}/.test(l.text) && !/[à-ǿ]/i.test(l.text))) postMessage({ line: { cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy }, turn: m.turn }); };
     const r = await reader.read(img, m.side || 960, tell, async () => { await breath(); return halted === m.turn; });
     if (r.stopped) return { stopped: true, ms: r.ms };
-    return { sentences: OCR.sentences(r.lines, m.width, m.height), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
+    return { sentences: OCR.sentences(r.lines, m.width, m.height, m.hand), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
   },
   // Does reading still work? Read one word drawn here. No drawing in this browser: nothing to say against it.
   async check() {

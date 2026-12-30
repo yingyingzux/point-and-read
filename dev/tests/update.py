@@ -42,7 +42,7 @@ async def m():
         g=await page();await g.wait_for_function("$('offline').textContent.match(/without internet now/)",timeout=90000);await g.wait_for_timeout(1000);v0=await g.evaluate('VERSION');print('first visit, version',v0,'MB %.1f'%mb());await g.close()
         # 1. old -> new, while a page is open and in use
         w.folder=NEW;g=await page();await fresh(g);await g.evaluate("navigator.serviceWorker.getRegistration().then(r=>r.update())");await settle(g,A);s=mb();ok(f'{v0} -> {A}: open page still {v0}',await g.evaluate('VERSION')==v0);ok('small download',s<1,'MB %.2f'%s)
-        old=open(OLD+'/worker.js').read();ok('open page still gets its own worker.js',await g.evaluate("fetch('worker.js').then(r=>r.text())")==old)
+        old=open(OLD+'/worker.js').read();ok('open page still gets its own worker.js',await g.evaluate("fetch('worker.js'+(typeof V==='string'?V:'')).then(r=>r.text())")==old)
         await g.evaluate("readerW.end();readerW=makeWorker(progress);readerW.call('reader').then(()=>window.again=1);0");await g.wait_for_function('window.again',timeout=60000);ok('open page can restart its reader',True);await g.close()
         g=await page();ok(f'next opening is {A}',await g.evaluate('VERSION')==A);await g.wait_for_function("$('offline').textContent.match(/without internet now/)",timeout=30000);print('    kept:',await g.evaluate("(async()=>{const o={};for(const k of await caches.keys()){let n=0;const c=await caches.open(k),q=await c.keys();for(const r of q)n+=(await (await c.match(r)).arrayBuffer()).byteLength;o[k]=[q.length,+(n/1e6).toFixed(1)]}return JSON.stringify(o)})()"));await g.close();w.take()
         # 2. a server that is halfway or fails: nothing may change
