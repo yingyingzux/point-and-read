@@ -2,7 +2,7 @@
 // Point and Read. Nothing here sends or stores camera pictures or sound.
 const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
 const base = new URL('.', location.href).href;
-const VERSION = 24, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
+const VERSION = 25, V = window.OFFLINE_FILES ? '?v=' + VERSION : '', log = { version: VERSION, device: {}, reads: [], voices: [], speed: {}, errors: [] };
 const fail = (where, e) => { const s = where + ': ' + (e && e.message || e); log.errors.push(s); report(); return s; };
 addEventListener('error', e => fail('page', e.message)); addEventListener('unhandledrejection', e => fail('page', e.reason));
 
@@ -18,11 +18,11 @@ const filesNeeded = () => ['det.ort', 'rec.onnx', 'dict.txt', ...(wanted('zh') ?
 let manifestP; const getManifest = () => manifestP = manifestP || fetch('models/manifest.json' + V).then(r => { if (!r.ok) throw new Error('models list ' + r.status); return r.json(); }).catch(e => { manifestP = null; throw e; });
 function makeWorker(onProgress, file = 'worker.js') {
   const w = new Worker(file + V), wait = new Map(); let n = 0;
-  w.onmessage = ({ data: m }) => { if (m.note) return fail('worker', m.note); if (m.cannot) return watchHere(m.cannot); if (m.progress) return onProgress && onProgress(m); if (m.line) { if (reading && reading.turn === m.turn) { m.line.at = performance.now(); reading.lines.push(m.line); } return; } const p = wait.get(m.id); wait.delete(m.id); m.error ? p.no(new Error(m.error)) : p.ok(m.ok); };
+  w.onmessage = ({ data: m }) => { if (m.note) return fail('worker', m.note); if (m.cannot) return watchHere(m.cannot); if (m.progress) return onProgress && onProgress(m); if (m.line) { if (reading && reading.turn === m.turn) { m.line.at = performance.now(); reading.lines.push(m.line); } return; } if ('early' in m) return void early(m); const p = wait.get(m.id); wait.delete(m.id); m.error ? p.no(new Error(m.error)) : p.ok(m.ok); };
   w.onerror = e => { for (const p of wait.values()) p.no(new Error(e.message || 'worker stopped')); wait.clear(); };
   const call = (job, data = {}, tr = []) => new Promise((ok, no) => { const id = ++n; wait.set(id, { ok, no }); w.postMessage({ id, job, ...data }, tr); });
   const ready = getManifest().then(manifest => call('init', { base, manifest, spare: window.SPARE })).then(r => { if (r.threads) log.device.threads = r.threads; return r; });
-  return { ready, call: async (...a) => { await ready; return call(...a); }, halt: turn => w.postMessage({ halt: turn }), end: () => { w.terminate(); for (const p of wait.values()) p.no(new Error('stopped')); wait.clear(); } };
+  return { ready, call: async (...a) => { await ready; return call(...a); }, halt: turn => w.postMessage({ halt: turn }), hold: on => w.postMessage({ hold: on }), aim: a => w.postMessage({ aim: a }), end: () => { w.terminate(); for (const p of wait.values()) p.no(new Error('stopped')); wait.clear(); } };
 }
 const loadBar = {}; let percent = ''; // how much of the first download is there
 function progress(m) {
@@ -88,7 +88,7 @@ function audio() {
   openLine(); if (unlocked || unlocking || playing) return; unlocking = true; out.src = wavUrl(lineOk ? new Float32Array(600) : bell, 24000); if (lineOk) small(bell); // she hears it, so everyone knows the sound works
   out.play().then(() => { unlocked = true; $('sound').hidden = true; }).catch(e => { log.device.unlock = e.name; }).then(() => { unlocking = false; });
 }
-function stopVoice() { turn++; making = false; speaking = null; if (playing) { playing = null; quiet(); } }
+function stopVoice() { turn++; making = false; speaking = null; if (playing) { playing = null; quiet(); } rein(); }
 function hush() { stopVoice(); active = null; dirty = true; list(); if (page && page.sentences.length) say(READY); restMood(); }
 const READY = 'Point under a sentence, or tap one.';
 // Answers true once the sound is really running. Until then the screen does not say so.
@@ -139,7 +139,7 @@ const ding = () => { if (!playing && unlocked) { hinting = 0; small(bell); } };
 $('sound').onclick = () => { unlocked = unlocking = false; playing = null; newLine(); audio(); if (active) speak(active, performance.now(), 'tap'); };
 
 // ---- picture source and page state ----
-const view = $('view'), vx = view.getContext('2d'), video = $('video');
+const view = $('view'), vx = view.getContext('2d'); let video = $('video');
 let src = null, flip = false, page = null, active = null, tip = null, stream = null, readerW, voiceW, watchW, busy = false, gen = 0;
 // M maps the picture that was read onto the live picture, so marks and pointing follow a moving phone or book.
 const STILL = [1, 0, 0, 0, 1, 0, 0, 0, 1]; let M = STILL, lost = false, dirty = true;
@@ -256,7 +256,7 @@ function draw(now = performance.now()) {
   const w = wordNow(); if (w !== word) { word = w; busyNow = 1; }
   if (tip) tipAt = now; if (tip) { ring = ring && Math.hypot(ring.x - tip.x, ring.y - tip.y) < W * .12 ? { x: ring.x + (tip.x - ring.x) * (1 - Math.exp(-dt / 45)), y: ring.y + (tip.y - ring.y) * (1 - Math.exp(-dt / 45)) } : { ...tip }; } const r0 = ringUp; ringUp = ease(ringUp, (tip || now - tipAt < 450) && (rest || active) ? 1 : 0, dt, 50, 90); if (!ringUp) ring = null;
   // Chosen, but not heard yet: the sentence glows and fades until the voice starts. Lines that were just found show at once, before the page is ready.
-  const waits = active && !(playing && playing.on), beat = waits || puzzled || tapped ? .5 + .5 * Math.cos(now / 190) : 1, early = reading && reading.on && (!page || lost) ? reading.lines : [];
+  const waits = active && !(playing && playing.on), beat = waits || puzzled || tapped ? .5 + .5 * Math.cos(now / 190) : 1, early = reading && reading.on && (!page || lost || page.early) ? reading.lines : [];
   // While the voice is made the glow is a plain fade of the whole layer, which costs the phone nothing. Painting it anew thirty times a second made the voice later.
   const fades = waits && active && !active.segs.some(g => g.dark); view.classList.toggle('beat', !!fades);
   const state = [waits && !fades || puzzled || tapped || ripple || early.some(g => now - g.at < 300) ? Math.floor(now / 33) : 0, early.length ? early.length + reading.H.map(v => v.toFixed(3)).join() : '', marksUp.toFixed(2), calmUp.toFixed(2), bandUp.toFixed(2), ringUp.toFixed(2), ring && ring.x.toFixed(1), ring && ring.y.toFixed(1), making && ringUp > .02 && Math.floor(now / 66), page && page.at, ...(marksUp > .02 && (calmUp > .02 || want.some(s => s.glow > .02)) ? shownM.map(v => v.toFixed(4)) : [])].join(); // nothing to see: nothing to paint
@@ -267,7 +267,7 @@ function draw(now = performance.now()) {
   const lit = marksUp > .02 && want.some(s => s.glow > .02); view.style.visibility = lit ? '' : 'hidden'; top2.style.visibility = lit || early.length || ripple || puzzled || ring && ringUp > .02 || marksUp > .02 && calmUp > .02 && want.length ? '' : 'hidden';
   if (early.length) { const keep = shownM; shownM = reading.H; for (const g of early) { tx.fillStyle = `rgba(0,150,170,${.4 * Math.min(1, (now - g.at) / 260)})`; shape(tx, g, 0, 1, -.42, .42, 0, .3, W, H, k); } shownM = keep; }
   // Touched before the page was ready: as soon as the line there is found, it glows yellow, just like a chosen sentence.
-  if (tapped && now - tapped.at > 15000) tapped = null;
+  if (tapped && now - tapped.at > PATIENT) tapped = null;
   if (tapped && early.length) { const g = lineAt(early, tapped, W, H); if (g) { const keep = shownM; shownM = reading.H; tx.fillStyle = `rgba(255,208,40,${.25 + .35 * beat})`; shape(tx, g, 0, 1, -.46, .46, 0, .3, W, H, k); shownM = keep; } }
   if (ripple) { const f = (now - ripple.at) / 420; if (f >= 1) ripple = null; else { tx.lineWidth = 4 * dpr; tx.strokeStyle = `rgba(255,255,255,${.9 * (1 - f)})`; tx.beginPath(); tx.arc(ripple.x * k, ripple.y * k, (10 + 22 * f) * dpr, 0, 7); tx.stroke(); } }
   if (marksUp > .02 && want.some(s => s.segs.some(g => g.line === undefined))) lineUnder(want);
@@ -324,38 +324,40 @@ async function readPage(since, quiet, handThere, uncovered) {
   if (!quiet) { stopVoice(); active = null; page = null; list(); say('Reading the page…'); mood('look'); } else if (lost && !playing && !making && !noBook()) mood('look');
   try {
     const { full: buf, W, H, blank } = await snap({ full: true, fresh: !quiet }); if (my !== gen) return; if (!quiet) { M = STILL; seenAt.length = 0; lost = jumped = false; steady = true; } dirty = true;
-    reading = { turn: ++readTurn, fresh: !quiet, lines: [], H: STILL, on: true, lostAt: 0, at: performance.now() }; readAt = reading.at; readCalm = calm >= 2;
+    reading = { turn: ++readTurn, gen: my, fresh: !quiet, found: lost, hand: !!handThere, lines: [], H: STILL, on: true, lostAt: 0, at: performance.now() }; readAt = reading.at; rein(); seek(); readCalm = calm >= 2;
     const r = await readerW.call('read', { buf, width: W, height: H, turn: readTurn, hand: !!handThere }, [buf]), ready = performance.now() - since; work.read += r.ms.total;
     if (my !== gen) return;
     if (r.stopped) { log.halted = (log.halted || 0) + 1; if (reading.later) { if (page) page.at = performance.now(); return; } haltsInRow++; if (page) page.at = -1e9; seekAt = 0; return; } haltsInRow = 0; lastLines = r.lines;
-    const old = page, was = old && old.sentences.map(s => s.text).join(); let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
+    const soon = page && page.early ? page : null, old = soon ? soon.was : page, was = old && old.sentences.map(s => s.text).join(); let found = r.sentences.filter(s => wanted(s.lang)), fresh = !quiet;
     if (r.sentences.length) voids = 0; else { voids++; log.empty = [...(log.empty || []).slice(-7), [blank || 0, r.lines, Math.round(light), lost ? 1 : 0]]; if (voids === 3 && log.reads.length) checkReader(); }
     // A look that finds no words at all does not take a known page away. The camera moved, the light changed, or the phone gave an empty picture.
     // Only when the page has been out of sight for several looks, and nothing is being read aloud, is it really gone.
     if (quiet && old && old.sentences.length && !r.sentences.length) { old.none = (old.none || 0) + 1; old.at = performance.now(); if (!lost) old.looks++; if (!lost || active || old.none < 5) return; }
     if (quiet) {
       const m = old && old.sentences.length ? OCR.merge(old.sentences, found) : null, sure = found.reduce((n, s) => n + s.conf * s.text.length, 0) / (found.reduce((n, s) => n + s.text.length, 0) || 1), other = !m && found.some(s => s.conf > .92 && s.text.replace(/[^A-Za-z\u3400-\u9fff]/g, '').length > (s.lang === 'zh' ? 5 : 12)); // one long sentence read clearly, and not from the old page: it is a new page
-      if (!m && !other && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
+      if (!soon && !m && !other && sure < (sharp ? .8 : .9) && old && old.sentences.length && (old.blurred = (old.blurred || 0) + 1) < (lost ? 2 : 4)) { old.at = performance.now() - 600; return; } // a blurred look: keep what we know
       const letters = l => l.reduce((n, s) => n + s.text.replace(/[^A-Za-z0-9\u3400-\u9fff]/g, '').length, 0);
       // Something lay on the page the first time and is gone now: if there is as much text as before, trust the new look.
-      if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; stopVoice(); active = null; lastHit = null; }
+      if (m) found = (old.handThere || uncovered) && !handThere && sure > .9 && letters(found) >= letters(old.sentences) ? found.map(s => old.sentences.find(o => o.text === s.text && !!(o.segs = s.segs)) || s) : m; else if (found.length || old.sentences.length) { fresh = true; if (!soon) { stopVoice(); active = null; lastHit = null; } }
       const now = await watchW.call('adopt'); if (my !== gen) return; M = now.H; seenAt.length = 0; steady = true; jumped = false; lost = !now.on; badAt = lost ? performance.now() : 0;
       if (m && active && !found.includes(active)) { const was = active; active = found.find(s => OCR.alike(s.text, was.text) > .55) || null; if (speaking && speaking.s === was) speaking = active && active.text === was.text ? { ...speaking, s: active } : null; }
       if (m && lastHit && !found.includes(lastHit)) lastHit = found.find(s => OCR.alike(s.text, lastHit.text) > .55) || lastHit;
     }
+    if (soon && soon.turn !== readTurn && active && !found.some(s => OCR.alike(s.text, active.text) > .55)) { stopVoice(); active = null; } // what was read early belongs to another page
+    if (soon) for (const e of soon.sentences) { let k = -1, best = .55; found.forEach((s, i) => { const v = OCR.alike(s.text, e.text); if (v > best) { best = v; k = i; } }); if (k < 0) continue; if (best > .9) { const x = found[k]; if (active === x) active = e; if (lastHit === x) lastHit = e; if (speaking && speaking.s === x) speaking = { ...speaking, s: e }; e.segs = found[k].segs; e.conf = Math.max(e.conf, found[k].conf); found[k] = e; } else { if (active === e) { active = found[k]; speaking = null; } if (lastHit === e) lastHit = found[k]; } } // its voice is there already
     found.forEach((s, i) => { s.id = i; });
     const same = quiet && !fresh && !uncovered && !lost && found.map(s => s.text).join() === was; // read twice, the same both times: enough
     page = { shown: quiet && !fresh && old ? old.shown : 0, book: quiet && !fresh && old ? old.book : {}, sentences: found, handThere, at: performance.now(), looks: fresh ? 1 : same && !handThere ? Math.max(5, old.looks + 1) : old.looks + 1, unsure: found.some(s => s.conf < .93) }; page.enough = page.unsure ? 3 : 2;
     { const n = found.reduce((n, s) => n + s.text.length, 0); if (r.lines > 14 && !handThere && found.reduce((v, s) => v + s.conf * s.text.length, 0) > n * .95) page.enough = 1; } // much text, and read well: reading it all again would only keep the phone busy
-    if (found.length && fresh) ding();
+    if (found.length && fresh && !soon) ding();
     if (fresh) log.reads.push({ readySec: +(ready / 1000).toFixed(2), findSec: +(r.ms.find / 1000).toFixed(2), readSec: +(r.ms.read / 1000).toFixed(2), size: W + 'x' + H, lines: r.lines, pinyin: r.pinyin, text: found.map(s => s.text) });
     else { log.lookedAgain = (log.lookedAgain || 0) + 1; if (log.reads.length) log.reads[log.reads.length - 1].text = found.map(s => s.text); }
     if (fresh || (!playing && found.length)) say(found.length ? `Ready in ${(ready / 1000).toFixed(1)} s. Point under a sentence, or tap one.` : 'No text found. Try more light, or move the book closer.');
-    dirty = true; if (!playing || fresh) restMood(); if (tapped && performance.now() - tapped.at < 15000) tap(tapped.x, tapped.y); list(); report(); prepare(page);
-  } catch (e) { if (e.message !== 'stopped') say(fail('reading', e)); } finally { busy = false; reading = null; dirty = true; }
+    dirty = true; if (!playing || fresh) restMood(); answer(); list(); report(); prepare(page);
+  } catch (e) { if (e.message !== 'stopped') say(fail('reading', e)); } finally { busy = false; reading = null; dirty = true; rein(); }
 }
 // Prepare the voice before the finger arrives: first the beginning of every sentence, then the rest.
-let want = null, preparing = false, making = false; // making: someone is waiting for this voice
+let want = null, wantTurn = -1, preparing = false, making = false; // making: someone is waiting for this voice
 const loaded = {}, needVoice = name => loaded[name] = loaded[name] || voiceW.call('voice', { name }).then(v => { voiceOk = true; if (!playing && src) restMood(); return v; }).catch(e => { loaded[name] = null; throw e; });
 const key = (lang, text) => voiceFor(lang) + '|' + prefs.pace + '|' + text, soundOf = (s, i) => sounds.get(key(s.lang, s.parts[i]));
 const AHEAD = 2, effort = lang => { const m = log.make.filter(x => x[3] === lang).slice(-6), sec = m.reduce((n, x) => n + x[1], 0); return sec ? m.reduce((n, x) => n + x[2], 0) / sec : before[lang] || .8; }; // seconds of work for a second of speech
@@ -371,15 +373,16 @@ function cut(s, soon) {
 // Can the next part be made while this one is heard? If not, it has to be ready before.
 const keepsUp = (s, i) => effort(s.lang) * s.parts[i].length < s.parts[i - 1].length * .6;
 function nextPart() {
+  if (want && wantTurn === turn && !want.bad && want.parts) { const i = want.parts.findIndex((_, i) => !soundOf(want, i)); if (i >= 0) return [want, i]; } // someone waits for this
   if (!page) return null; for (const s of page.sentences) if (!s.parts || !s.short && slowOne(s.lang) && !s.parts.some((_, i) => soundOf(s, i))) s.parts = cut(s);
   if (making && lost && active !== want) return null;
-  const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
+  const first = s => !s.bad && s.parts.findIndex((_, i) => !soundOf(s, i)), w = want && (page.sentences.includes(want) || want === active || wantTurn === turn) && !want.bad ? first(want) : -1; if (w >= 0) return [want, w];
   // The whole page is being read: have the next two sentences ready, or every full stop becomes a long silence. Nothing else is made meanwhile.
   if (onward && want === active) {
     const k = page.sentences.findIndex(s => s === want || OCR.alike(s.text, want.text) > .55), next = k < 0 ? [] : page.sentences.slice(k + 1).filter(s => !s.bad).slice(0, 2);
     for (const s of next) { if (effort(s.lang) > .8 && !soundOf(s, 0) && !s.short) s.parts = cut(s, true); const i = first(s); if (i >= 0) return [s, i]; } return null;
   }
-  if (lost) return null; // the page is being turned: do not spend time on the old one
+  if (lost || page.early) return null; // the page is being turned, or still being read: do not spend time on the old one
   if (rest && page.sentences.includes(rest.s) && !rest.s.bad && !soundOf(rest.s, 0)) return [rest.s, 0]; // the finger is there already
   // Making voices is the hottest work, so only beginnings are made ahead; the rest of a sentence is made while its beginning is heard.
   // A slow device gets more of them ready, a quick one makes them when the finger comes.
@@ -391,31 +394,34 @@ async function prepare(p) {
   if (preparing || !voiceW) return; preparing = true; const t0 = performance.now(); let made = 0;
   for (let n; voiceW && (n = nextPart());) {
     const [s, i] = n; try { await synth(s.parts[i], s.lang); made++; } catch (e) { if (!voiceW) break; s.bad = true; fail('voice', e); }
-    if (s.go) s.go(); list();
+    if (s.go) s.go(); rein(); list();
   }
   preparing = false; if (made && log.reads.length) { log.reads[log.reads.length - 1].allVoicesSec = +((performance.now() - t0) / 1000).toFixed(1); report(); }
 }
-const SIGNS = { blvd: 'Boulevard', rd: 'Road', ave: 'Avenue', ln: 'Lane', hwy: 'Highway', pkwy: 'Parkway', xing: 'crossing', ped: 'pedestrian' }; // short words on street signs
 let nowMaking = null; log.make = []; // letters, seconds of speech, seconds of work
 async function synth(text, lang) {
   const name = voiceFor(lang), id = key(lang, text), slow = PACE[prefs.pace]; if (sounds.has(id)) return sounds.get(id); await needVoice(name);
-  let t = text; if (lang === 'en') { t = t.replace(/[A-Za-z]{2,}/g, w => (w.match(/[A-Z]/g) || []).length > 1 ? w.toLowerCase() : w); t = t.replace(/\b(blvd|rd|ave|ln|hwy|pkwy|xing|ped)\b\.?/gi, w => SIGNS[w.toLowerCase().replace('.', '')]).replace(/([a-z]) dr\b\.?$/i, '$1 Drive'); if (!/[.!?,;:]["']?$/.test(t)) t += '.'; } // titles in capitals are words, not letters
-  nowMaking = id; let late; const a = await Promise.race([voiceW.call('speak', { name, text: t, lang, slow }), new Promise((_, no) => { late = setTimeout(() => { const e = new Error('the voice stopped answering'); broke(e, 'voice'); no(e); }, 30e3); })]).finally(() => { nowMaking = null; clearTimeout(late); }); work.voice += a.ms; log.make.push([t.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2), lang]); if (log.make.length > 12) log.make.shift(); before[lang] = +effort(lang).toFixed(2); try { localStorage.setItem('point-and-read-effort', JSON.stringify(before)); } catch (e) { } sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
+  nowMaking = id; let late; const a = await Promise.race([voiceW.call('speak', { name, text, lang, slow }), new Promise((_, no) => { late = setTimeout(() => { const e = new Error('the voice stopped answering'); broke(e, 'voice'); no(e); }, 30e3); })]).finally(() => { nowMaking = null; clearTimeout(late); }); work.voice += a.ms; log.make.push([text.length, +a.sec.toFixed(1), +(a.ms / 1000).toFixed(2), lang]); if (log.make.length > 12) log.make.shift(); before[lang] = +effort(lang).toFixed(2); try { localStorage.setItem('point-and-read-effort', JSON.stringify(before)); } catch (e) { } sounds.set(id, a); if (sounds.size > 120) sounds.delete(sounds.keys().next().value); return a;
+}
+// Reading rests while someone waits for a voice: two heavy jobs at once make it late, most of all on a warm phone. The lines read so far are kept, and it goes on right after.
+let held = false, heldBy = null;
+function rein() {
+  const rest = !!reading && voiceOk && (making || !!want && wantTurn === turn && !want.bad && !!want.parts && want.parts.some((_, i) => !soundOf(want, i))); if (!readerW || rest === held && heldBy === readerW) return;
+  if (rest) log.rested = (log.rested || 0) + 1; held = rest; heldBy = readerW; readerW.hold(rest);
 }
 // restAt = when the finger stopped moving (or the tap)
 let turn = 0, onward = false;
 async function speak(s, restAt, how, onend) {
   if (stuck) return mood(stuck);
-  stopVoice(); const my = ++turn; active = s; want = s; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = cut(s); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
+  stopVoice(); const my = ++turn; active = s; want = s; wantTurn = my; onward = how === 'page'; dirty = true; if (!s.parts) s.parts = cut(s); list(); const asked = performance.now(), prepared = !!soundOf(s, 0);
   if (!prepared && nowMaking !== key(s.lang, s.parts[0])) s.parts = cut(s, true); const parts = s.parts;
   making = !prepared; if (!prepared) { mood('wait'); say('Preparing the voice…'); }
-  // Reading the page once more can wait. Two heavy jobs at once make the voice late, most of all on a warm phone.
-  if (!prepared && reading && !reading.fresh && !reading.halted) { reading.halted = reading.later = true; readerW.halt(reading.turn); }
+  rein();
   prepare(page); // the parts still missing are made while the first is heard
   let read = 0; for (let i = 0; i < parts.length; i++) {
     while (!soundOf(s, i)) { if (my !== turn) return; if (s.bad) { s.bad = false; return sorry(s.lang, s); } const wait = new Promise(ok => { s.go = ok; }); prepare(page); await wait; }
     if (my !== turn) return;
-    const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); const from = Math.max(0, s.text.indexOf(parts[i], read)); read = from + parts[i].length; speaking = { s, from, times: a.times }; const went = await play(a.pcm, a.rate, ended); if (my !== turn) return; making = false; if (!went) return void restMood(); mood('talk'); if (!i) say('Reading aloud: ' + s.text);
+    const a = soundOf(s, i); let ended; const end = new Promise(ok => { ended = ok; }); const from = Math.max(0, s.text.indexOf(parts[i], read)); read = from + parts[i].length; speaking = { s, from, times: a.times }; const went = await play(a.pcm, a.rate, ended); if (my !== turn) return; making = false; rein(); if (!went) return void restMood(); mood('talk'); if (!i) say('Reading aloud: ' + s.text);
     if (!i) { const now = performance.now(); log.voices.push({ how, prepared, afterRestSec: +((now - restAt) / 1000).toFixed(2), afterTriggerSec: +((now - asked) / 1000).toFixed(2) }); report(); }
     await end; if (my !== turn) return;
   }
@@ -441,7 +447,7 @@ async function sorry(lang, s) {
 }
 // The sentences as buttons: on the grown-ups' page, and unseen beside the camera picture for VoiceOver.
 function list() {
-  const some = page && page.sentences.length; for (const b of ['whole', 'again', 'flip']) $(b).disabled = !src || b === 'whole' && !some;
+  const some = page && !page.early && page.sentences.length; for (const b of ['whole', 'again', 'flip']) $(b).disabled = !src || b === 'whole' && !some;
   const all = page ? page.sentences : [];
   for (const ol of [$('found'), $('sentences')]) {
     while (ol.children.length > all.length) ol.lastChild.remove(); while (ol.children.length < all.length) { const li = document.createElement('li'); li.append(document.createElement('button')); ol.append(li); }
@@ -449,12 +455,41 @@ function list() {
     all.forEach((s, i) => { const b = ol.children[i].firstChild; if (b.textContent !== s.text) b.textContent = s.text; b.lang = s.lang; b.className = s === active ? 'on' : ''; s === active ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current'); b.onclick = () => { audio(); lastHit = s; speak(s, performance.now(), 'tap'); }; });
   }
 }
-// A tap on the picture. If the page is not read yet, the tap is remembered and answered as soon as it is.
-let tapped = null;
-function tap(x, y) {
-  const [W, H] = size(), [a, b] = TRACK.map(TRACK.inv(M), x, y, W, H), s = OCR.hit(page.sentences, a, b, Math.max(W, H) * .05); tapped = null; if (s) { active = null; lastHit = s; choose(s, performance.now(), 'tap'); }
+// A tap on the picture. If the page is not read yet, or out of sight for a moment, the tap is remembered. The lines there are then read first, and the sentence is heard before the rest of the page is known.
+let tapped = null, aims = 0;
+function hear(x, y, at, how) { // x, y: the place on the page itself
+  const [W, H] = size(), s = OCR.hit(page.sentences, x, y, Math.max(W, H) * .05); if (!s) return false; tapped = null; active = null; lastHit = s; choose(s, at, how); return true;
 }
-$('pic').onclick = e => { const r = view.getBoundingClientRect(), [W, H] = size(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H; audio(); used(); ripple = { x, y, at: performance.now() }; if (page && page.sentences.length) tap(x, y); else tapped = { x, y, at: performance.now() }; };
+const onPage = (x, y, h) => { const [W, H] = size(); return TRACK.map(TRACK.inv(h), x, y, W, H); };
+// Tells the reader where to go on.
+function seek() {
+  if (!tapped || !reading || reading.gen !== gen || reading.halted || !readerW || tapped.turn === reading.turn) return; const [x, y] = onPage(tapped.x, tapped.y, reading.H);
+  Object.assign(tapped, { turn: reading.turn, id: ++aims, on: [x, y] }); readerW.aim({ x, y, turn: reading.turn, id: tapped.id });
+}
+// The camera was closed or opened anew: what is being read now is of no use any more.
+function drop() { gen++; tapped = null; stopVoice(); active = null; if (reading && !reading.halted && readerW) { reading.halted = true; readerW.halt(reading.turn); } }
+// The page is known now: read what was tapped meanwhile.
+function answer() {
+  const t = tapped; if (!t) return; tapped = null; if (t.how === 'finger' || performance.now() - t.at > PATIENT) return; // a finger still there is found by itself
+  const [x, y] = t.turn === readTurn && t.on ? t.on : onPage(t.x, t.y, M); hear(x, y, t.at, t.how);
+}
+const PATIENT = 20e3;
+// One sentence is ready while the rest of the page is still being read.
+async function early({ early: s, aim, turn: n }) {
+  const mine = () => reading && reading.turn === n && reading.gen === gen && !reading.halted && tapped && tapped.id === aim; if (!mine() || page && !page.early && page.sentences.length && !lost) return;
+  if (!s || s.conf < SURE || s.hole || !wanted(s.lang)) { log.notEarly = (log.notEarly || 0) + 1; return; } // not sure yet: the whole page will tell
+  if (!reading.fresh && !reading.adopted) { reading.adopted = true; const now = await watchW.call('adopt'); if (!reading || reading.turn !== n) return; M = now.H; } else M = reading.H; const still = mine();
+  seenAt.length = 0; steady = true; jumped = false; lost = !reading.on; badAt = lost ? performance.now() : 0;
+  const was = page && page.early ? page.was : page || { sentences: [], looks: 0, book: {} }, before = page && page.early ? page.sentences.filter(o => OCR.alike(o.text, s.text) < .55) : [];
+  page = { early: true, turn: n, was, shown: 0, book: {}, sentences: still ? [...before, s] : before, handThere: reading.hand, at: performance.now(), looks: 0, unsure: false, enough: 2 }; page.sentences.forEach((o, i) => { o.id = i; });
+  dirty = true; if (!still) return; // tapped somewhere else meanwhile: that sentence comes next
+  const t = tapped; tapped = null; lastHit = s; log.early = (log.early || 0) + 1; dirty = true; speak(s, t.at, t.how);
+}
+$('pic').onclick = e => {
+  const r = view.getBoundingClientRect(), [W, H] = size(), x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H, now = performance.now(), known = page && page.sentences.length && !lost && !jumped && !(reading && reading.found && !reading.adopted && !reading.halted && now - backAt < 1000); audio(); used(); ripple = { x, y, at: now };
+  if (known && hear(...onPage(x, y, M), now, 'tap') || known && !page.early) return;
+  if (making || active) { stopVoice(); active = null; dirty = true; restMood(); } tapped = { x, y, at: now, how: 'tap' }; seek();
+};
 
 // ---- watching the live picture ----
 // Fallback for browsers where the watcher cannot run on its own: the same code, inside the page.
@@ -462,9 +497,9 @@ let here = false;
 function watchHere(why) {
   if (here) return; here = true; log.speed.watchInPage = why; watchW.end();
   const ready = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'watch.js' + V; s.onload = ok; s.onerror = no; document.head.append(s); }).then(() => WATCH.init({ base, onFail: e => fail('finger tracking', e) }));
-  watchW = { ready, call: async (job, data = {}) => { await ready; return WATCH[job](data); }, end() { } }; gen++; page = null; lost = false; M = STILL; seekAt = 0; if (src && src !== video && readerOk) { const im = src; setTimeout(() => { if (src === im) readPage(performance.now()); }, 300); }
+  watchW = { ready, call: async (job, data = {}) => { await ready; return WATCH[job](data); }, end() { } }; drop(); page = null; lost = false; M = STILL; seekAt = 0; if (src && src !== video && readerOk) { const im = src; setTimeout(() => { if (src === im) readPage(performance.now()); }, 300); }
 }
-let ticked = null, rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, calmAt = 0, lookAt = 0, crisp = [], badAt = 0, steady = true, watched = [];
+let ticked = null, rest = null, lastHit = null, awayAt = 0, handAt = 0, handSince = 0, seekAt = 0, calm = 0, calmAt = 0, lookAt = 0, crisp = [], badAt = 0, backAt = 0, aimed = null, steady = true, watched = [];
 // Saves battery: looks less often when nothing has moved for a while, and closes the camera when nobody has used it for five minutes.
 let lookedAt = 0, fingerAt = 0, usedAt = 0; const used = () => { usedAt = performance.now(); }, IDLE = 20e3, OFF = 300e3;
 let watchedAt = performance.now();
@@ -477,7 +512,7 @@ async function watch() {
     const moving = !making && page && !lost && marksUp > 0 && performance.now() - movedAt < 700, quick = making ? 450 : moving && playing ? 90 : slow, // only a sentence that is being read needs marks that keep up; the thin lines step back while things move
       due = fingerAt + slow - performance.now(), brief = quick < slow && due > quick * .5, gap = brief ? quick : Math.max(0, Math.min(slow, due + performance.now() - lookedAt));
     await sleep(Math.max(15, gap - (performance.now() - lookedAt))); lookedAt = performance.now(); if (!src || !size()[0] || document.hidden || !$('parents').hidden) { await sleep(150); continue; }
-    try { const from = src, t = performance.now(), r = await snap({ brief }); r.brief = brief; if (!brief) fingerAt = lookedAt; if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.lookMs = spent.length ? spent[0].map((_, i) => Math.round(spent.map(x => x[i]).sort((a, b) => a - b)[spent.length >> 1])) : null; log.speed.looksPerSec = +(40e3 / (performance.now() - watchedAt)).toFixed(1); watchedAt = performance.now(); watched = []; report(); } }
+    try { rein(); const from = src, t = performance.now(), r = await snap({ brief }); r.brief = brief; if (!brief) fingerAt = lookedAt; if (src === from) digest(r); watched.push(performance.now() - t); if (watched.length === 40) { const k = await watchW.call('tune'); log.speed.fingerOn = k.kind; log.speed.fingerMs = k.ms; log.speed.lookMs = spent.length ? spent[0].map((_, i) => Math.round(spent.map(x => x[i]).sort((a, b) => a - b)[spent.length >> 1])) : null; log.speed.looksPerSec = +(40e3 / (performance.now() - watchedAt)).toFixed(1); watchedAt = performance.now(); watched = []; report(); } }
     catch (e) { if (e.message !== 'stopped') { fail('watching', e); await sleep(1000); } }
   }
 }
@@ -494,8 +529,13 @@ function digest(r) {
   if (r.move > .02 || r.track && r.track.step < .77) turnedAt = now;
   // Is the picture that is being read still the one before the camera? A page was turned and another one lies still: stop, and read that one.
   if (reading && src === video) {
-    const f = reading.fresh ? r.track : r.next; if (f && f.score > .5) { reading.H = f.H; reading.on = true; reading.lostAt = 0; } else if (f) { reading.on = false; reading.lostAt = reading.lostAt || now; }
+    const f = reading.fresh || reading.adopted ? r.track : r.next; if (f && f.score > .5) { reading.H = f.H; reading.on = true; reading.lostAt = 0; } else if (f) { reading.on = false; reading.lostAt = reading.lostAt || now; }
     if (reading.lostAt && now - reading.lostAt > 250 && turnedAt > reading.at && clear && calm >= 2 && haltsInRow < 2 && !reading.halted) { reading.halted = true; readerW.halt(reading.turn); }
+  }
+  // A finger that rests on a line while the page is still being read: that sentence first.
+  if (reading && reading.gen === gen && !r.brief && (!page || lost || page.early) && !active) {
+    if (!p) { if (now - handAt > 400) aimed = null; } else if (!aimed || now - aimed.seen > 1200 || Math.hypot(p.x - aimed.x, p.y - aimed.y) > Math.max(W, H) * .06) { aimed = { ...p, at: now, seen: now }; if (tapped && tapped.how === 'finger') tapped = null; } else if (aimed.seen = now, now - aimed.at >= 420 && !tapped && aimed.turn !== reading.turn) { aimed.turn = reading.turn; tapped = { x: p.x, y: p.y, at: aimed.at, how: 'finger' }; seek(); }
+    if (!aimed && tapped && tapped.how === 'finger') tapped = null;
   }
   // 3. no page yet: read as soon as it is fairly steady, and after 1.2 s in any case
   if (!page && !busy && src === video && readerOk) {
@@ -506,7 +546,10 @@ function digest(r) {
   const a = r.track; if (a.step < .77) { steady = false; jumped = true; } // a jump: this may be another page. Its marks go at once
   // A hand or a shadow hides some text. That is fine while nothing jumped; after a jump, or once the page is lost, it must really look the same again.
   const alike = a.score > .5 && a.same >= .8, good = alike || a.score > .5 && !lost && a.same > .45 && (steady || !noHand); if (alike) steady = true; if (alike || good && steady) jumped = false;
-  if (good) { if (!noHand && now - handAt < 60) jumped = false; M = a.H; sawPage(M, r.at); badAt = 0; if (lost) { lost = false; prepare(page); } } else { if (!badAt) badAt = now; if (now - badAt > 300) lost = true; }
+  if (good) { if (!noHand && now - handAt < 60) jumped = false; M = a.H; sawPage(M, r.at); badAt = 0; if (lost) { lost = false; backAt = now; prepare(page); } } else { if (!badAt) badAt = now; if (now - badAt > 300) lost = true; }
+  // It was out of sight only for a moment, and is well known: no need to read it all once more.
+  if (reading && reading.found && !reading.adopted && !reading.halted && !page.early && !lost && alike && now - backAt > 400 && page.sentences.length && page.looks >= page.enough && !page.handThere && a.seen > .8 && (page.spared || 0) < 3) { page.spared = (page.spared || 0) + 1; log.spared = (log.spared || 0) + 1; reading.halted = reading.later = true; readerW.halt(reading.turn); }
+  if (tapped && tapped.how === 'tap' && !lost && !jumped && !page.early && page.sentences.length && now - backAt > 150 && (!busy || reading && reading.halted || now - backAt > 1000)) { const t = tapped; if (now - t.at > PATIENT || !hear(...onPage(...(reading && t.turn === reading.turn ? TRACK.map(reading.H, ...t.on, W, H) : [t.x, t.y]), M), t.at, 'tap')) tapped = null; } // while it is being read, the reader knows the place better: a page just found again may stand a line off
   if (!playing && now > sayUntil) restMood();
   if (src === video && !busy) {
     // Lost it: read again without forgetting anything. If it is the same page, all goes on as before, even the voice.
@@ -553,7 +596,9 @@ let camTurn = 0;
 async function openCamera() {
   const my = ++camTurn, got = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 }, frameRate: { ideal: 24, max: 30 } } });
   if (my !== camTurn) { got.getTracks().forEach(t => t.stop()); return false; } // closed while the question was on the screen
-  stream = got; video.srcObject = stream; for (const t of stream.getVideoTracks()) t.onended = () => { if (stream && stream.getTracks().includes(t) && !document.hidden) openCamera().catch(e => { fail('camera again', e); $('stop').onclick(); noCamera(e); }); };
+  // Safari 27 paints a second camera picture in the same frame stretched, with bars above and below, while the pixels it hands out are right (WebKit bug 330932). So every opening gets a new frame.
+  if (video.srcObject || video.used) { const old = video, v = old.cloneNode(false); if (src === old) { src = null; page = null; drop(); } old.srcObject = null; old.replaceWith(v); v.muted = true; video = v; log.device.newFrames = (log.device.newFrames || 0) + 1; }
+  video.used = true; video.onresize = () => { dirty = true; }; stream = got; video.srcObject = stream; for (const t of stream.getVideoTracks()) t.onended = () => { if (stream && stream.getTracks().includes(t) && !document.hidden) openCamera().catch(e => { fail('camera again', e); $('stop').onclick(); noCamera(e); }); };
   try { await video.play(); } catch (e) { if (my !== camTurn) return false; throw e; } if (my !== camTurn) return false; work.since = work.since || performance.now(); src = video; page = null; seekAt = 0; dirty = true; used(); log.device.camera = video.videoWidth + 'x' + video.videoHeight; if (readerOk) restMood(); report();
   try { const l = await navigator.wakeLock.request('screen'); if (my === camTurn) lock = l; else l.release(); } catch (e) { }
   return true;
@@ -573,17 +618,17 @@ const retry = () => { if (stuck) { stuck = ''; mood('wait'); boot().then(() => r
 $('mood').onclick = retry; addEventListener('online', retry); // the network is back: go on by itself
 // Coming back to the page after another app: iPhone and iPad may have stopped the camera.
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden) { lastHit = null; hush(); return lineRests(); } if (!stream || src !== video) return; used(); newLine(); if (unlocked) openLine();
-  try { if (stream.getTracks().some(t => t.readyState === 'ended')) await openCamera(); else { await video.play(); lock = await navigator.wakeLock.request('screen'); } } catch (e) { fail('camera again', e); }
+  if (document.hidden) { lastHit = null; hush(); return lineRests(); } if (!stream || src && src !== video) return; used(); newLine(); if (unlocked) openLine();
+  try { if (!src || stream.getTracks().some(t => t.readyState === 'ended')) await openCamera(); else { await video.play(); lock = await navigator.wakeLock.request('screen'); } } catch (e) { fail('camera again', e); }
 });
-$('stop').onclick = () => { camTurn++; lineRests(); $('cam').disabled = false; stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; if (lock) { lock.release().catch(() => { }); lock = null; } src = null; page = null; active = null; tip = null; tapped = null; M = STILL; gen++; if (watchW) watchW.call('forget').catch(() => { }); seekAt = 0; list(); show(false); for (const c of [vx, tx]) c.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
+$('stop').onclick = () => { camTurn++; lineRests(); $('cam').disabled = false; stopVoice(); if (stream) stream.getTracks().forEach(t => t.stop()); stream = null; if (lock) { lock.release().catch(() => { }); lock = null; } src = null; page = null; tip = null; M = STILL; drop(); if (watchW) watchW.call('forget').catch(() => { }); seekAt = 0; list(); show(false); for (const c of [vx, tx]) c.clearRect(0, 0, view.width, view.height); say('Camera is off.'); };
 for (const b of document.querySelectorAll('[data-page]')) b.onclick = async () => {
-  audio(); $('stop').onclick(); show(true); mood('wait'); const im = new Image(); im.src = b.dataset.page; await im.decode(); gen++; M = STILL; lost = false; dirty = true; src = im; page = null; active = null; list();
+  audio(); $('stop').onclick(); show(true); mood('wait'); const im = new Image(); im.src = b.dataset.page; await im.decode(); drop(); M = STILL; lost = false; dirty = true; src = im; page = null; active = null; list();
   try { boot().catch(() => { }); while (!readerOk) { if (src !== im || !booting) return; await sleep(50); } while (busy) await sleep(50); if (src === im) await readPage(performance.now(), false, false); } catch (e) { say(fail('loading', e)); }
 };
 // Read every sentence in order, until something else is chosen.
 $('whole').onclick = () => {
-  audio(); grown(false); const p = page; if (!p || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let last = null; const heard = [];
+  audio(); grown(false); const p = page; if (!p || p.early || !p.sentences.length) return say(busy ? 'Reading the page…' : 'No text yet. Hold the book in the picture for a moment.'); let last = null; const heard = [];
   // The same page may be read again meanwhile, with new objects for the same sentences: go on after the one just heard.
   const next = () => { const all = page && page.book === p.book ? page.sentences : []; let i = -1; if (last) { i = all.findIndex(o => o === last || OCR.alike(o.text, last.text) > .55); if (i < 0) all.forEach((o, n) => { if (heard.some(t => OCR.alike(o.text, t) > .55)) i = n; }); } i++; while (all[i] && all[i].bad) i++; if (all[i]) { last = all[i]; heard.push(last.text); speak(last, performance.now(), 'page', next); } else hush(); };
   next();

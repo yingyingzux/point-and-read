@@ -203,6 +203,11 @@
       const twin = TWINS[c.c]; if (twin && c.p < .998 && c.alt.some(([d]) => d === twin) && !hasPair(a, c.c) && !hasPair(c.c, b) && (hasPair(a, twin) || hasPair(twin, b))) c.c = twin;
       if (c.c === '敖' && !hasPair(a, c.c) && !hasPair(c.c, b)) c.c = '熬';
     });
+    // Weights: "70 lbs" is easily read as "7o Ibs"
+    for (let i = 0, j; i < ch.length; i = j + 1) {
+      for (j = i; j < ch.length && /^[A-Za-z0-9|]$/.test(ch[j].c); j++); const m = /^(\d*)([oO]?)[Il|]bs?$/.exec(ch.slice(i, j).map(c => c.c).join('')); if (!m) continue; const n = m[1].length, o = m[2].length;
+      if (n) { if (o) ch[i + n].c = '0'; ch[i + n + o].c = 'l'; } else if (!o && /\d[+]?\s*$/.test(ch.slice(0, i).map(c => c.c).join(''))) ch[i].c = 'l';
+    }
     // "stirch" -> "stitch": not a word? Then take the reader's second guess for one letter, if that makes a common one.
     if (known('the')) for (let i = 0, j; i < ch.length; i = j + 1) {
       for (j = i; j < ch.length && /^[A-Za-z]$/.test(ch[j].c); j++); const n = j - i; if (n < 3 || /['’]/.test((ch[j] || {}).c || '') || /['’]/.test((ch[i - 1] || {}).c || '')) continue;
@@ -247,8 +252,34 @@
     for (let k = 0; k <= w.length; k++) for (const c of 'abcdefghijklmnopqrstuvwxyz') { const v = w.slice(0, k) + c + w.slice(k); if (real.has(v)) fit.add(v); } return fit.size === 1 ? [...fit][0] : w;
   });
   // How much of an English text is not words at all? Blurred print gives "coar ol many coiors", often with full confidence.
-  function odd(t) { if (!known('the')) return 0; const w = (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 2), bad = w.filter(x => !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length; return bad > 1 ? bad / w.length : 0; }
+  const SHORT = /^(lbs?|yds?|hrs?|mins?|secs?|tsp|tbsp|gal|kgs?|cms?|mph|approx|etc|blvd|ave|hwy|pkwy|ped|xing)$/i; // not words, but print all the same
+  function odd(t) { if (!known('the')) return 0; const w = (t.match(/[A-Za-z'’]+/g) || []).filter(x => x.length > 2 && !SHORT.test(x)), bad = w.filter(x => !/['’]/.test(x) && !/^[A-Z]/.test(x) && !known(x.toLowerCase())).length; return bad > 1 ? bad / w.length : 0; }
   const spaced = t => { if (!known('the')) return t; return t.replace(/([a-z]in['’])(?=[a-z]{2})/g, '$1 ').replace(/[A-Za-z]{3,}(?!['’A-Za-z])/g, (w, i) => /['’]/.test(t[i - 1] || '') || /[A-Z]/.test(w.slice(1)) || (/^[A-Z]/.test(w) && w[0] !== 'I' && !/^(To|In|On|At|And|But|For|With|As|So|Of)(the|my|his|her|a|in|on|it|he|she|you|we)$/.test(w)) ? /^A[A-Z]{3,}$/.test(w) && !known(w.toLowerCase()) && real.has(w.slice(1).toLowerCase()) ? 'A ' + w.slice(1) : /^[A-Z]{8,}$/.test(w) ? cutUp(w) : w : (u => u === w ? cutUp(w) : u)(unglue(w))); };
+
+  // Someone points at a place before the whole page is read: which line should be read next, so that the sentence there is complete soonest?
+  // Gives { read: a frame }, or { s: the sentence, or null when there is none }.
+  function toward(p, left, lines, W, H, hand, near) {
+    // Pinyin above the characters keeps the lines of one text further apart. Small frames right above a Chinese line tell it, read or not.
+    if (lines.some(l => l.ruby || isCJK(l.text) && [...lines, ...left].some(b => { const dx = b.cx - l.cx, dy = b.cy - l.cy, v = -dx * l.uy + dy * l.ux; return b.h < l.h * .8 && v < -l.h * .4 && v > -l.h * 1.8 && Math.abs(dx * l.ux + dy * l.uy) < (b.w + l.w) / 2; }))) for (const l of lines) l.ruby = true;
+    const off = b => { const dx = p.x - b.cx, dy = p.y - b.cy, u = Math.max(0, Math.abs(dx * b.ux + dy * b.uy) - b.w / 2), v = -dx * b.uy + dy * b.ux; return u > Math.max(b.h * .6, near * .6) || v < -b.h * .6 || v > b.h * .6 + near ? 1e9 : Math.max(0, Math.abs(v) - b.h * .5) + Math.abs(v - b.h * .35) * .3 + u * 1.5; };
+    const copy = () => lines.map(l => ({ ...l, chars: l.chars.map(c => ({ ...c })) })), s = lines.length ? hit(sentences(copy(), W, H, hand), p.x, p.y, near) : null;
+    const d = l => l.reduce((m, b) => Math.min(m, off(b)), 1e9), open = left.filter(b => off(b) < 1e9).sort((a, b) => off(a) - off(b))[0];
+    // Another line lies nearer to the place than all that were read. Small print close to larger print may be pinyin: the larger comes first.
+    if (open && (!s || off(open) <= d(lines))) { const big = left.filter(b => b.h > open.h * 1.25 && Math.abs((b.cy - open.cy) * open.ux - (b.cx - open.cx) * open.uy) < b.h * 1.6 && Math.abs((b.cx - open.cx) * open.ux + (b.cy - open.cy) * open.uy) < (b.w + open.w) / 2)[0]; return { read: big || open }; }
+    if (!s) return { s: null };
+    // What stands beside, above and below can still change it: a sentence goes on there, or the text has columns, or a finger parts the lines.
+    const all = [...lines, ...left].filter(b => !b.lone), rel = (g, b) => { const dx = b.cx - g.cx, dy = b.cy - g.cy, big = Math.max(g.h, b.h); return { u: Math.abs(dx * g.ux + dy * g.uy) - (b.w + g.w) / 2, v: (-dx * g.uy + dy * g.ux), big, like: Math.min(g.h, b.h) > big * .45 }; };
+    const beside = (g, b) => { const r = rel(g, b); return r.like && Math.abs(r.v) < r.big * .6 && r.u < r.big * 8; }, stacked = (g, b) => { const r = rel(g, b); return r.like && Math.abs(r.v) >= r.big * .6 && Math.abs(r.v) < r.big * 2.8 && r.u < 0; };
+    const seen = new Set(), todo = s.segs.map(g => ({ g, n: 0 })); let split = false; const zone = [];
+    // The zone: the sentence, the lines right above and below it, and whatever stands beside those. With nothing side by side that is enough. Otherwise all of that text is read.
+    for (let q; q = todo.shift();) for (const b of all) if (!seen.has(b)) {
+      const row = beside(q.g, b), on = Math.abs(b.cx - q.g.cx) < b.h * .3 && Math.abs(b.cy - q.g.cy) < b.h * .3; if (!on && !row && !(stacked(q.g, b) && q.n < 1)) continue;
+      seen.add(b); zone.push(b); if (row && !on) split = true; todo.push({ g: b, n: on || row ? q.n : q.n + 1 });
+    }
+    if (split) for (let k = 0, from = zone.slice(); k < 1 && from.length; k++) { const more = []; for (const g of from) for (const b of all) if (!seen.has(b) && (beside(g, b) || stacked(g, b))) { seen.add(b); more.push(b); } zone.push(...more); from = more; }
+    const rest = zone.filter(b => left.includes(b)); if (rest.length) { const y = s.segs[0], far = b => Math.hypot(b.cx - y.cx, b.cy - y.cy); return { read: rest.sort((a, b) => far(a) - far(b))[0] }; }
+    return { s };
+  }
 
   async function create({ ort, load, opts }) {
     const dict = new TextDecoder().decode(await load('dict.txt')).replace(/\r/g, '').split('\n'); if (dict[dict.length - 1] === '') dict.pop();
@@ -260,13 +291,17 @@
     const mean = ch => ch.reduce((s, c) => s + c.p, 0) / (ch.length || 1), worth = ch => ch.reduce((s, c) => s + (HAN.test(c.c) ? c.p - .5 : c.p < .5 || /[a-z]/i.test(c.c) ? -.2 : 0), 0); // sure characters count, unsure ones count against
     return {
       // onLine hears of every line as it is read. quit, if given, is asked between the lines: true stops the work.
-      async read(img, side = 960, onLine, quit) {
+      // guide: { aim() gives the place someone points at while the reading goes on, or null; found(sentence) is told what stands there }
+      async read(img, side = 960, onLine, quit, guide) {
         const t0 = performance.now(), d = detInput(img, side), t1 = performance.now();
         const pm = (await det.run({ [det.inputNames[0]]: new ort.Tensor('float32', d.t, [1, 3, d.h, d.w]) }))[det.outputNames[0]].data;
         const bs = join(boxes(pm, d)), t2 = performance.now(), lines = [];
         // Largest letters first. Once two lines have proved to be pinyin, small print above other Chinese lines is skipped unread.
         bs.sort((a, b) => b.h - a.h); let skipped = 0, vain = 0, tries = 0, fits = 0, print = null; const chinese = []; // fits: the height of a frame that held characters only. print: how small and how far above its line the pinyin is
-        for (let b of bs) {
+        const left = bs.slice(); let aim = null, told = false;
+        while (left.length) {
+          let b = left[0]; if (guide) { const p = guide.aim(); if (p !== aim) { aim = p; told = false; } if (aim && !told) { if (print || fits) for (const l of lines) l.ruby = true; const t = toward(aim, left, lines, img.width, img.height, guide.hand, Math.max(img.width, img.height) * .05); if (t.read) b = t.read; else { told = true; guide.found(t.s, aim); continue; } } }
+          left.splice(left.indexOf(b), 1);
           if (quit && await quit()) return { stopped: true, lines: [], skipped: 0, tries, ms: { prep: t1 - t0, find: t2 - t1, read: performance.now() - t2, total: performance.now() - t0 } };
           if (b.h > b.w * 1.6) continue; // vertical text is not supported yet
           if (b.lone && lines.some(l => Math.abs(l.cx - b.cx) < (l.w + b.w) / 2 && Math.abs(l.cy - b.cy) < (l.h + b.h) * .4)) continue; // already read
@@ -304,7 +339,7 @@
           // position of each character along the line, 0..1
           for (const c of ch) c.x = Math.min(1, (c.t + .5) / T * r.W / r.cw);
           const line = { ...b, chars: ch, text: ch.map(c => c.c).join(''), conf }; if (isCJK(line.text)) chinese.push(line); else if (isPinyin(line, chinese)) { const v = Math.min(...chinese.filter(c => above(line, { ...c, h: Math.max(c.h, raw.h * 1.2) })).map(c => (line.cx - c.cx) * c.uy - (line.cy - c.cy) * c.ux)); if (toned(line.text) && Number.isFinite(v)) print = { h: Math.max(print ? print.h : 0, raw.h), v: Math.max(print ? print.v : 0, v) }; }
-          lines.push(line); if (!b.lone && b.h > 50 && /^[A-Z]{2}/i.test(line.text)) { const one = loneLetter(img, b); if (one) bs.push({ ...one, lone: true }); }
+          lines.push(line); if (!b.lone && b.h > 50 && /^[A-Z]{2}/i.test(line.text)) { const one = loneLetter(img, b); if (one) { const l = { ...one, lone: true }; bs.push(l); left.push(l); } }
           onLine && onLine(line);
         }
         if (print || fits) for (const l of lines) l.ruby = true;
@@ -489,7 +524,7 @@
         };
         for (let i = 0; i < cs.length; i++) if (END.test(cs[i].c)) {
           // "Mr." and "3.5" do not end a sentence
-          const word = cs.slice(from, i).map(c => c.c).join(''); if (cs[i].c === '.' && (/(^|\s)(Mr|Mrs|Ms|Dr|St)$/.test(word) || (cs[i + 1] && /[0-9a-z]/.test(cs[i + 1].c)))) continue;
+          const word = cs.slice(from, i).map(c => c.c).join(''); if (cs[i].c === '.' && (/(^|\s)(Mr|Mrs|Ms|Dr|St|Mt|vs)$/.test(word) || (cs[i + 1] && /[0-9a-z]/.test(cs[i + 1].c)))) continue;
           let j = i + 1; while (j < cs.length && (END.test(cs[j].c) || CLOSE.test(cs[j].c))) j++;
           const rest = cs.slice(j).map(c => c.c).join('').trim(); add(from, j); from = j; i = j - 1;
           // "Was" and "was" differ only in size. No quotes before it? Then it starts a new sentence.
@@ -595,5 +630,5 @@
     const out = []; let cur = ''; if ((text.match(/、/g) || []).length > 2) text = text.replace(/[、，,；;：:]/g, '$&\u0001'); for (const p of (text.includes('\u0001') ? text.split('\u0001') : text.match(/[^，,；;：:]+[，,；;：:]*["”’]?\s*|[，,；;：:]+/g)) || [text]) { if (cur && size(cur) >= min) { out.push(cur.trim()); cur = p; } else cur += p; }
     if (cur) { if (out.length && size(cur) < min) out[out.length - 1] += (lang === 'zh' ? '' : ' ') + cur.trim(); else out.push(cur.trim()); } return out;
   }
-  root.OCR = { spaced, wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit };
+  root.OCR = { spaced, wordsOf, alike, blend, merge, pieces, isPinyin, create, sentences, hit, toward };
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -19,6 +19,39 @@
     return out;
   }
 
+  // ---------- English: short forms -> the words people say ----------
+  const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming' };
+  const SURE_STATE = /^(WA|CA|NY|NJ|TX|FL|AZ|NV|NM|UT|WY|MN|WI|TN|KY|NC|SC|ND|WV|NH)$/, ZIP_ONLY = /^(HI|OH|OK|ME|MA|PA)$/; // SURE: never another word. ZIP_ONLY: "Oh, HI!"
+  const UNITS = { lb: 'pound', lbs: 'pound', oz: 'ounce', ft: ['foot', 'feet'], yd: 'yard', yds: 'yard', mi: 'mile', kg: 'kilogram', g: 'gram', cm: 'centimeter', mm: 'millimeter', km: 'kilometer', m: 'meter', hr: 'hour', hrs: 'hour', min: 'minute', mins: 'minute', sec: 'second', secs: 'second', tsp: 'teaspoon', tbsp: 'tablespoon', gal: 'gallon', qt: 'quart', ml: 'milliliter', mph: ['mile per hour', 'miles per hour'] };
+  const MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Sept: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
+  const SIGNS = { blvd: 'Boulevard', rd: 'Road', ave: 'Avenue', ln: 'Lane', hwy: 'Highway', pkwy: 'Parkway', xing: 'crossing', ped: 'pedestrian' }; // on street signs
+  // Gives the text to say, and for each of its letters the place in the printed text, so that the right word lights up.
+  function aloud(text) {
+    let t = text, at = Array.from({ length: text.length }, (_, i) => i);
+    const swap = (re, f) => { let o = '', p = [], last = 0; t.replace(re, (...a) => { const m = a[0], i = a.find((x, k) => k && typeof x === 'number'), n = f(a, t.slice(0, i), t.slice(i + m.length)); if (n === undefined || n === m) return m; o += t.slice(last, i) + n; p = p.concat(at.slice(last, i), Array(n.length).fill(at[i])); last = i + m.length; return m; }); if (last) { at = p.concat(at.slice(last)); t = o + t.slice(last); } };
+    const mixed = /[a-z]{3}/.test(text), stop = (dot, after) => dot && (!after.trim() || /^\s+["'“]?[A-Z]/.test(after)) ? '.' : ''; // the point of a short form also ends a sentence when nothing, or a capital, follows
+    swap(/\b([A-Z]{2})\b/g, ([, s], a, b) => { const w = STATES[s]; if (!w || a.trimEnd().endsWith(s) || b.trimStart().startsWith(s) || /^['’-]|^\.[A-Z]/.test(b) || /[-.&]$/.test(a)) return; const zip = /^\s+\d{5}\b/.test(b), city = /[A-Z][a-z]{2,},\s*$/.test(a); if (zip || city && !ZIP_ONLY.test(s) && /^\s*([.,;)]|$)/.test(b) || mixed && SURE_STATE.test(s)) return w; });
+    swap(/\bU\.\s?S\.\s?A\b\.?/g, () => 'USA'); swap(/\bU\.\s?S\.(?!\w)/g, () => 'you ess'); swap(/\b([Tt]he )US\b/g, ([, x]) => x + 'you ess');
+    swap(/(\d\s*)([ap])\.?\s?m\b(\.?)/gi, ([, d, x, dot], a, b) => d.trimEnd() + (x.toLowerCase() === 'a' ? ' eh em' : ' pee em') + stop(dot, b));
+    swap(/\$(\d[\d,.]*)\s(thousand|million|billion|trillion)\b/g, ([, d, x]) => d + ' ' + x + ' dollars');
+    swap(/\$(\d[\d,]*)(?:\.(\d\d))?(?!\d)/g, ([, d, c]) => d + (d === '1' ? ' dollar' : ' dollars') + (+c ? ' and ' + +c + (+c === 1 ? ' cent' : ' cents') : ''));
+    swap(/(\d{1,3})(\s?[-–—]\s?)(\d{1,3})(?=\s?[a-z])/g, ([, x, , y], a) => /[\d.,\/–-]$/.test(a) || +x >= +y ? undefined : x + ' to ' + y);
+    swap(/(\d)\s?°\s?([FC])\b/g, ([, d, x]) => d + ' degrees ' + (x === 'F' ? 'Fahrenheit' : 'Celsius'));
+    swap(/([\d.,\/]*\d)(\+?)\s?(lbs?|oz|ft|yds?|mi|kg|g|cm|mm|km|m|hrs?|mins?|secs?|tsp|tbsp|gal|qt|ml|mph)\b(?![\/&])(\.?)/g, ([, n, plus, u, dot], a, b) => { const w = UNITS[u], one = n === '1' && !plus && !/ to $/.test(a) || /\b[Aa]n?\s$/.test(a) && /^\s?[a-z]/.test(b); return n + (plus ? ' plus ' : ' ') + (Array.isArray(w) ? w[one ? 0 : 1] : w + (one ? '' : 's')) + stop(dot, b); });
+    swap(/(\d)\s?in(?:\.(?=\s(?:tall|long|wide|high|deep|thick|across)\b)|(?=\s(?:tall|long|wide|high|deep|thick|across)\s*(?:[.,;!?)]|and\b|$)))/g, ([, d]) => d + ' inches');
+    // A comma or a point inside a number is no pause: 14,410 and 3.5 and 8:05
+    swap(/\d{1,3}(?:,\d{3})+(?!\d)/g, ([m], a) => /[\d,.]$/.test(a) ? undefined : m.replace(/,/g, ''));
+    swap(/(\d)\.(\d+)(?![\d.])/g, ([, x, y], a) => /\.\d*$/.test(a) ? undefined : x + ' point ' + [...y].join(' '));
+    swap(/\b(\d{1,2}):([0-5]\d)(?![\d:])/g, ([, h, m], a, b) => h + (m === '00' ? /^ (eh|pee) em/.test(b) ? '' : " o'clock" : m[0] === '0' ? ' oh ' + m[1] : ' ' + m));
+    swap(/\bM(t|s)\.?(?=\s+[A-Z])/g, ([, x]) => x === 't' ? 'Mount' : 'Mizz'); swap(/\b(J|S)r\b\.?/g, ([, x], a, b) => (x === 'J' ? 'Junior' : 'Senior') + stop(true, b));
+    swap(/\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\b\.?(?=\s*\d)/g, ([, x]) => MONTHS[x] + ' '); swap(/\bNo\.\s?(?=\d)/g, (m, a) => /[.!?]['"”’]?\s*$/.test(a) ? undefined : 'number '); swap(/#\s?(?=\d)/g, () => 'number ');
+    swap(/\bvs\b\.?/gi, () => 'versus'); swap(/\be\.\s?g\.,?/gi, () => 'for example,'); swap(/\bi\.\s?e\.,?/gi, () => 'that is,'); swap(/\bapprox\b\.?/gi, () => 'approximately'); swap(/\bw\/\s?(?=\w)/g, () => 'with ');
+    swap(/\b(blvd|rd|ave|ln|hwy|pkwy|xing|ped)\b\.?/gi, ([m, x]) => SIGNS[x.toLowerCase()]); swap(/([a-z]) dr\b\.?$/i, ([, x]) => x + ' Drive');
+    swap(/[A-Za-z]{2,}/g, ([w]) => (w.match(/[A-Z]/g) || []).length > 1 ? w.toLowerCase() : w); // titles in capitals are words, not letters
+    if (!/[.!?,;:]["']?$/.test(t)) { t += '.'; at.push(text.length); }
+    return { t, at };
+  }
+
   // ---------- Chinese: characters -> pinyin with tone numbers ----------
   const DIGITS = '零一二三四五六七八九';
   function numberToChinese(s) {
@@ -295,5 +328,5 @@
     };
   }
 
-  root.TTS = { groups, matcha, piper, kitten, supertonic, chineseUnits, sandhi, ipaChunks, finish };
+  root.TTS = { aloud, groups, matcha, piper, kitten, supertonic, chineseUnits, sandhi, ipaChunks, finish };
 })(typeof self !== 'undefined' ? self : globalThis);

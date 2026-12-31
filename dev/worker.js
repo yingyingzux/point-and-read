@@ -78,7 +78,8 @@ const jobs = {
   async read(m) {
     const img = { data: new Uint8ClampedArray(m.buf), width: m.width, height: m.height };
     const tell = l => { if (l.conf > .75 && (/[\u3400-\u9fff]/.test(l.text) || /[A-Za-z]{2}/.test(l.text) && !/[à-ǿ]/i.test(l.text))) postMessage({ line: { cx: l.cx, cy: l.cy, w: l.w, h: l.h, ux: l.ux, uy: l.uy }, turn: m.turn }); };
-    const r = await reader.read(img, m.side || 960, tell, async () => { await breath(); return halted === m.turn; });
+    const r = await reader.read(img, m.side || 960, tell, async () => { await breath(); while (held && halted !== m.turn) await new Promise(ok => { go = ok; }); return halted === m.turn; },
+      { hand: m.hand, aim: () => aim && aim.turn === m.turn ? aim : null, found: (s, p) => postMessage({ early: s, aim: p.id, turn: m.turn }) });
     if (r.stopped) return { stopped: true, ms: r.ms };
     return { sentences: OCR.sentences(r.lines, m.width, m.height, m.hand), lines: r.lines.length, pinyin: r.skipped, ms: r.ms, ...memory() };
   },
@@ -89,12 +90,14 @@ const jobs = {
   },
   async voice(m) { const t = performance.now(); await makeRoom([768, 512]); if (!engines[m.name]) engines[m.name] = await make[m.name](); return { ms: performance.now() - t, ...memory() }; },
   async speak(m) {
-    const e = engines[m.name], t = performance.now(), pcm = await e.speak(m.text, m.lang, m.slow || SLOW);
+    const e = engines[m.name], t = performance.now(), say = m.lang === 'en' ? TTS.aloud(m.text) : null, pcm = await e.speak(say ? say.t : m.text, m.lang, m.slow || SLOW);
+    if (say && pcm.times) pcm.times = pcm.times.map(([w, s]) => [say.at[w] ?? w, s]); // back to the printed words
     return { pcm, times: pcm.times || null, rate: e.rate, ms: performance.now() - t, sec: pcm.length / e.rate, ...memory() };
   }
 };
 // A read can be called off: the page has been turned meanwhile. Between two lines the worker takes a breath, so that it can hear that.
-let halted = null; const pipe = new MessageChannel(), waiting = []; pipe.port1.onmessage = () => waiting.shift()(); const breath = () => new Promise(ok => { waiting.push(ok); pipe.port2.postMessage(0); });
+// It can also be told to rest while a voice is made (the lines already read are kept), and where someone points.
+let halted = null, held = false, go = null, aim = null; const pipe = new MessageChannel(), waiting = []; pipe.port1.onmessage = () => waiting.shift()(); const breath = () => new Promise(ok => { waiting.push(ok); pipe.port2.postMessage(0); });
 let chain = Promise.resolve();
-onmessage = ({ data: m }) => { if (m.halt) { halted = m.halt; return; } chain = chain.then(async () => { try { const r = await jobs[m.job](m); postMessage({ id: m.id, ok: r }, r && r.pcm ? [r.pcm.buffer] : []); } catch (e) { postMessage({ id: m.id, error: String(e && e.message || e) }); } }); };
+onmessage = ({ data: m }) => { if (m.halt) { halted = m.halt; if (go) go(); return; } if ('hold' in m) { held = m.hold; if (!held && go) go(); return; } if (m.aim) { aim = m.aim; return; } chain = chain.then(async () => { try { const r = await jobs[m.job](m); postMessage({ id: m.id, ok: r }, r && r.pcm ? [r.pcm.buffer] : []); } catch (e) { postMessage({ id: m.id, error: String(e && e.message || e) }); } }); };
 addEventListener('unhandledrejection', e => postMessage({ note: String(e.reason && e.reason.message || e.reason) }));
